@@ -1,0 +1,109 @@
+import SwiftUI
+import ServiceManagement
+
+@main
+enum EntryPoint {
+    @MainActor static func main() {
+        if Array(CommandLine.arguments.dropFirst()) == ["--preflight"] {
+            _ = NSApplication.shared
+            let host = MachineInventory.scan()
+            let monitor = Monitor()
+            monitor.refresh()
+            print("Hardware:", host.model, host.processor)
+            print("Visible local accounts:", host.accounts.count, "· Identified input products:", host.inputDevices.count)
+            for note in host.notes { print(note) }
+            print(monitor.diagnosticText())
+            print("Recommendation:", monitor.recommendation)
+            return
+        }
+        if Array(CommandLine.arguments.dropFirst()) == ["--login-layout-status"] {
+            let status = SMAppService.mainApp.status
+            print("Login item:", status == .enabled ? "enabled" : status == .requiresApproval ? "awaiting approval" : "unavailable (\(status.rawValue))")
+            print("Default login layout:", UserDefaults.standard.bool(forKey: LoginLayout.preferenceKey) ? "on" : "off")
+            do {
+                _ = NSApplication.shared
+                let displays = try DisplayService.inventory()
+                let current = try Layout(displays: displays, selected: nil)
+                let saved = try PresetLibrary.read().preferred(for: current)
+                let desired = try saved?.target(from: current, displays: displays) ?? current.recommended(displays: displays)
+                print("Detected login target:", saved?.name ?? "Detected desktop")
+                print("Current layout matches:", current.matches(desired))
+            } catch { print("Display inventory:", error.localizedDescription) }
+            return
+        }
+        // The installer can register the installed bundle without starting a second menu-bar
+        // instance, taking hotkeys, or touching the current desktop.
+        if Array(CommandLine.arguments.dropFirst()) == ["--enable-login-layout"] {
+            do {
+                let status = try LoginLayout.enable()
+                print(status == .enabled ? "Login layout enabled for this account." : "Login layout awaits approval in Login Items.")
+            } catch {
+                FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                exit(1)
+            }
+            return
+        }
+        PaglaDisplayApp.main()
+    }
+}
+
+struct PaglaDisplayApp: App {
+    init() { PaglaDesign.registerFonts() }
+    @NSApplicationDelegateAdaptor(Delegate.self) var delegate
+    var body: some Scene {
+        MenuBarExtra("PaglaDISPLAY", systemImage: "display.2") {
+            StatusMenu(model: delegate.model, controls: delegate.controls)
+        }
+        Settings { SettingsPanel(model: delegate.model, controls: delegate.controls) }
+    }
+}
+
+@MainActor
+final class Delegate: NSObject, NSApplicationDelegate {
+    let model = Monitor()
+    lazy var controls = Controls(monitor: model)
+    private var loginLaunch = false
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        loginLaunch = LoginLayout.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let realSession = NSClassFromString("XCTestCase") == nil
+        model.start(recordSession: realSession)
+        if realSession {
+            controls.start()
+            if loginLaunch || LoginLayout.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent) {
+                controls.prepareLoginLayout()
+            }
+        }
+    }
+    func applicationWillTerminate(_ notification: Notification) { controls.stop(); model.stop() }
+}
+
+struct StatusMenu: View {
+    @ObservedObject var model: Monitor
+    @ObservedObject var controls: Controls
+    @Environment(\.openSettings) private var openSettings
+    var body: some View {
+        Text("\(model.displays.activeDisplays.count) active · \(model.displays.count) online")
+        ForEach(model.displays) { display in
+            Text("\(display.name)\(display.primary ? " · Primary" : "")")
+            Text("\(display.mode?.summary ?? "Mode unavailable") · Mirror \(display.mirrored ? "on" : "off")")
+        }
+        if let date = model.changed { Text("Last observed \(date.formatted(date: .omitted, time: .standard))") }
+        if let error = model.readError { Text(error) }
+        if let message = model.message { Text(message) }
+        Divider()
+        PresentationMenu(report: model.report)
+        if model.reconnected && !controls.presets.items.isEmpty {
+            Menu("Presets after reconnect") { ReconnectRows(model: model, controls: controls) }
+        }
+        ForEach(Action.allCases) { action in
+            Button(action.title) { controls.request(action) }.disabled(controls.unavailable(action) != nil)
+        }
+        Divider()
+        Button("Settings…") { NSApp.activate(ignoringOtherApps: true); openSettings() }
+        Button("Refresh", action: model.refresh)
+        Divider()
+        Button("Quit PaglaDISPLAY") { NSApp.terminate(nil) }
+    }
+}

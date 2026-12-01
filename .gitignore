@@ -1,0 +1,12 @@
+.DS_Store
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+dist/*
+!dist/PaglaDISPLAY-0.4.dmg
+!dist/PaglaDISPLAY-0.4/
+/AGENTS.md
+/Agent.md
+/FORENSICS.md
+/TASKS.md
