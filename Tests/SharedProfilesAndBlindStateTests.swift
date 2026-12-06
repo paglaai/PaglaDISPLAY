@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import XCTest
 @testable import PaglaDISPLAY
@@ -307,6 +308,54 @@ final class SharedProfilesAndBlindStateTests: XCTestCase {
     func testGlobalInstallInstructionsEscapesSingleQuotes() {
         let cmd = SharedLaunchAgent.globalInstallInstructions(stagedPlistPath: "/tmp/it's $(bad)/a.plist")
         XCTAssertTrue(cmd.contains("/tmp/it'\\''s $(bad)/a.plist"))
+    }
+
+    func testIsTrustedOwnerUIDHandlesNobodyHighGIDAndCurrentUser() {
+        XCTAssertTrue(SharedProfileStore.isTrustedOwnerUID(Darwin.getuid()))
+        XCTAssertTrue(SharedProfileStore.isTrustedOwnerUID(0))
+
+        let nobodyUID: uid_t
+        if let pwdPtr = Darwin.getpwnam("nobody") {
+            nobodyUID = pwdPtr.pointee.pw_uid
+        } else {
+            nobodyUID = uid_t(bitPattern: -2)
+        }
+        XCTAssertFalse(SharedProfileStore.isTrustedOwnerUID(nobodyUID))
+    }
+
+    func testValidateWallpaperImageRejectsFIFOWithoutBlocking() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pagla-fifo-wall-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let fifoURL = dir.appending(path: "pipe.png")
+        XCTAssertEqual(Darwin.mkfifo(fifoURL.path, 0o644), 0)
+
+        let semaphore = DispatchSemaphore(value: 0)
+        final class ResultBox: @unchecked Sendable {
+            var thrownError: Error?
+            var returnedURL: URL?
+        }
+        let box = ResultBox()
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                box.returnedURL = try SharedProfileStore.validateWallpaperImage(at: fifoURL.path)
+            } catch {
+                box.thrownError = error
+            }
+            semaphore.signal()
+        }
+
+        if semaphore.wait(timeout: .now() + 1.0) == .timedOut {
+            let unblocker = Darwin.open(fifoURL.path, O_WRONLY | O_NONBLOCK)
+            if unblocker >= 0 { Darwin.close(unblocker) }
+            _ = semaphore.wait(timeout: .now() + 1.0)
+            XCTFail("validateWallpaperImage blocked while opening a FIFO")
+            return
+        }
+
+        XCTAssertNil(box.returnedURL)
+        XCTAssertNotNil(box.thrownError)
     }
 
     // MARK: - Blind-State Detection

@@ -236,7 +236,7 @@ struct SharedProfileStore: Sendable {
         try validateWallpaperPathSyntax(path)
         let url = URL(fileURLWithPath: path)
         try validateAncestorDirectories(of: url)
-        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW)
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else {
             let err = errno
             if err == ELOOP {
@@ -397,30 +397,44 @@ struct SharedProfileStore: Sendable {
         var pwd = passwd()
         var pwdPtr: UnsafeMutablePointer<passwd>?
         var pwdBuffer = [CChar](repeating: 0, count: 4096)
-        guard Darwin.getpwuid_r(uid, &pwd, &pwdBuffer, pwdBuffer.count, &pwdPtr) == 0,
-              pwdPtr != nil,
-              let pwName = pwd.pw_name else {
+        let userName: String? = pwdBuffer.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress,
+                  Darwin.getpwuid_r(uid, &pwd, base, buf.count, &pwdPtr) == 0,
+                  pwdPtr != nil,
+                  let pwName = pwd.pw_name else {
+                return nil
+            }
+            return String(cString: pwName)
+        }
+        guard let userName else {
             return false
         }
+        let baseGID = Int32(bitPattern: pwd.pw_gid)
 
         var adminGID: Int32 = 80
         var grp = group()
         var grpPtr: UnsafeMutablePointer<group>?
         var grpBuffer = [CChar](repeating: 0, count: 4096)
-        if Darwin.getgrnam_r("admin", &grp, &grpBuffer, grpBuffer.count, &grpPtr) == 0, grpPtr != nil {
-            adminGID = Int32(grp.gr_gid)
+        grpBuffer.withUnsafeMutableBufferPointer { buf in
+            if let base = buf.baseAddress,
+               Darwin.getgrnam_r("admin", &grp, base, buf.count, &grpPtr) == 0,
+               grpPtr != nil {
+                adminGID = Int32(bitPattern: grp.gr_gid)
+            }
         }
 
         var ngroups: Int32 = 32
         var groups = [Int32](repeating: 0, count: Int(ngroups))
-        if Darwin.getgrouplist(pwName, Int32(pwd.pw_gid), &groups, &ngroups) < 0 {
-            guard ngroups > 0, ngroups <= 1024 else { return false }
-            groups = [Int32](repeating: 0, count: Int(ngroups))
-            guard Darwin.getgrouplist(pwName, Int32(pwd.pw_gid), &groups, &ngroups) >= 0 else {
-                return false
+        return userName.withCString { cName in
+            if Darwin.getgrouplist(cName, baseGID, &groups, &ngroups) < 0 {
+                guard ngroups > 0, ngroups <= 1024 else { return false }
+                groups = [Int32](repeating: 0, count: Int(ngroups))
+                guard Darwin.getgrouplist(cName, baseGID, &groups, &ngroups) >= 0 else {
+                    return false
+                }
             }
+            return groups.prefix(Int(ngroups)).contains(adminGID)
         }
-        return groups.prefix(Int(ngroups)).contains(adminGID)
     }
 }
 

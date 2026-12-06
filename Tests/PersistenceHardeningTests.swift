@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import PaglaDISPLAY
@@ -101,5 +102,41 @@ final class PersistenceHardeningTests: XCTestCase {
         var profile = Profile()
         profile.wallpaperPath = "/tmp/not-an-image.sh"
         XCTAssertThrowsError(try profile.validate())
+    }
+
+    func testSafeFileIOReadDataRejectsFIFOWithoutBlocking() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pagla-fifo-io-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let fifoURL = dir.appending(path: "pipe.json")
+        XCTAssertEqual(Darwin.mkfifo(fifoURL.path, 0o600), 0)
+
+        let semaphore = DispatchSemaphore(value: 0)
+        final class ResultBox: @unchecked Sendable {
+            var thrownError: Error?
+            var didReturn = false
+        }
+        let box = ResultBox()
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                _ = try SafeFileIO.readData(from: fifoURL, maxBytes: 1024) { _ in }
+                box.didReturn = true
+            } catch {
+                box.thrownError = error
+            }
+            semaphore.signal()
+        }
+
+        if semaphore.wait(timeout: .now() + 1.0) == .timedOut {
+            let unblocker = Darwin.open(fifoURL.path, O_WRONLY | O_NONBLOCK)
+            if unblocker >= 0 { Darwin.close(unblocker) }
+            _ = semaphore.wait(timeout: .now() + 1.0)
+            XCTFail("SafeFileIO.readData blocked while opening a FIFO")
+            return
+        }
+
+        XCTAssertFalse(box.didReturn)
+        XCTAssertNotNil(box.thrownError)
     }
 }

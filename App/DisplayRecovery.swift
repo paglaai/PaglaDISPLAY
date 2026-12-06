@@ -12,7 +12,7 @@ enum SafeFileIO {
 
     static func readData(from url: URL, maxBytes: Int, validateStat: (stat) throws -> Void) throws -> (data: Data, stat: stat)? {
         guard url.isFileURL else { throw DisplayIssue("Invalid file URL for \(url.lastPathComponent).") }
-        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW)
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         if fd < 0 {
             let err = errno
             if err == ENOENT { return nil }
