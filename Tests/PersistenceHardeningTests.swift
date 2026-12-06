@@ -1,0 +1,105 @@
+import Foundation
+import XCTest
+@testable import PaglaDISPLAY
+
+final class PersistenceHardeningTests: XCTestCase {
+    private let mode = Mode(id: 1, width: 1920, height: 1080, pixelsWide: 1920, pixelsHigh: 1080, hz: 60)
+
+    private func sampleLayout() throws -> Layout {
+        let display = Display(
+            id: 1,
+            hardware: Hardware(vendor: 99, model: 17, serial: 1, uuid: nil),
+            name: "Screen 1",
+            builtIn: false,
+            active: true,
+            primary: true,
+            mirrored: false,
+            mirrorSource: 0,
+            origin: .zero,
+            mode: mode,
+            modes: [mode]
+        )
+        return try Layout(displays: [display], selected: nil, protectDell: false)
+    }
+
+    func testPresetLibraryRejectsSymlinksOnReadAndWrite() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pagla-presets-sym-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let layout = try sampleLayout()
+        var library = PresetLibrary()
+        try library.add(name: "Desk", layout: layout)
+
+        let realURL = dir.appending(path: "presets.json")
+        try library.write(to: realURL)
+
+        // File symlink rejected on read and write.
+        let fileSymlink = dir.appending(path: "presets-link.json")
+        try FileManager.default.createSymbolicLink(at: fileSymlink, withDestinationURL: realURL)
+        XCTAssertThrowsError(try PresetLibrary.read(from: fileSymlink))
+        XCTAssertThrowsError(try library.write(to: fileSymlink))
+
+        // Symlinked parent directory rejected on write.
+        let symDir = FileManager.default.temporaryDirectory.appending(path: "pagla-presets-dirsym-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: symDir) }
+        try FileManager.default.createSymbolicLink(at: symDir, withDestinationURL: dir)
+        XCTAssertThrowsError(try library.write(to: symDir.appending(path: "nested.json")))
+    }
+
+    func testPresetLibraryEnforcesMaxBytesAndMaxPresetCount() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pagla-presets-cap-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // 1. Byte cap (> 524_288 bytes) rejected on read.
+        let oversizedURL = dir.appending(path: "oversized.json")
+        try Data(repeating: 0x20, count: PresetLibrary.maxFileBytes + 1).write(to: oversizedURL)
+        XCTAssertThrowsError(try PresetLibrary.read(from: oversizedURL))
+
+        // 2. Preset count cap (> 64) rejected on add, read, and write.
+        let layout = try sampleLayout()
+        var library = PresetLibrary()
+        for i in 1...PresetLibrary.maxPresets {
+            try library.add(name: "Preset-\(i)", layout: layout)
+        }
+        XCTAssertThrowsError(try library.add(name: "Preset-65", layout: layout))
+
+        var tooMany = library
+        tooMany.items.append(DisplayPreset(id: UUID(), name: "Extra", placements: layout.placements))
+        let tooManyURL = dir.appending(path: "toomany.json")
+        XCTAssertThrowsError(try tooMany.write(to: tooManyURL))
+
+        try JSONEncoder().encode(tooMany).write(to: tooManyURL)
+        XCTAssertThrowsError(try PresetLibrary.read(from: tooManyURL))
+    }
+
+    func testProfileStoreAndSafeFileIORejectSymlinksAndOversizedFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pagla-profile-sec-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let targetURL = dir.appending(path: "real-profile.json")
+        let store = ProfileStore(file: targetURL)
+        try store.save(Profile())
+
+        let symURL = dir.appending(path: "link-profile.json")
+        try FileManager.default.createSymbolicLink(at: symURL, withDestinationURL: targetURL)
+        XCTAssertThrowsError(try ProfileStore(file: symURL).load())
+        XCTAssertThrowsError(try ProfileStore(file: symURL).save(Profile()))
+
+        let bigURL = dir.appending(path: "big-profile.json")
+        try Data(repeating: 0x20, count: ProfileStore.maxBytes + 1).write(to: bigURL)
+        XCTAssertThrowsError(try ProfileStore(file: bigURL).load())
+
+        // SafeFileIO readData returns nil for missing file and rejects non-regular files (directory).
+        XCTAssertNil(try SafeFileIO.readData(from: dir.appending(path: "missing.json"), maxBytes: 1024))
+        XCTAssertThrowsError(try SafeFileIO.readData(from: dir, maxBytes: 1024))
+    }
+
+    func testProfileValidateRejectsNonImageWallpaperExtension() throws {
+        var profile = Profile()
+        profile.wallpaperPath = "/tmp/not-an-image.sh"
+        XCTAssertThrowsError(try profile.validate())
+    }
+}

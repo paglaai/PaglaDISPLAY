@@ -50,25 +50,33 @@ struct Profile: Codable, Equatable {
             guard selected != nil, mode.width > 0, mode.height > 0, mode.pixelsWide > 0,
                   mode.pixelsHigh > 0, mode.hz.isFinite, mode.hz >= 0 else { throw DisplayIssue("Invalid display mode.") }
         }
-        guard screensaver.count <= 256, idleMinutes.map({ (1...1440).contains($0) }) ?? true,
-              wallpaperPath.map({ $0.hasPrefix("/") && $0.utf8.count <= 4096 }) ?? true else {
+        guard screensaver.count <= 256,
+              screensaver.rangeOfCharacter(from: .controlCharacters) == nil,
+              idleMinutes.map({ (1...1440).contains($0) }) ?? true else {
             throw DisplayIssue("Invalid appearance preferences.")
+        }
+        if let wallpaperPath {
+            try SharedProfileStore.validateWallpaperPathSyntax(wallpaperPath)
         }
     }
 }
 
 struct ProfileStore {
+    static let maxBytes = 65_536
     let file: URL
     init(file: URL = URL.applicationSupportDirectory.appending(path: "PaglaDISPLAY/profile.json")) { self.file = file }
     func load() throws -> Profile {
-        guard FileManager.default.fileExists(atPath: file.path) else { return Profile() }
-        return try Self.read(file)
+        guard let profile = try Self.readIfPresent(file) else { return Profile() }
+        return profile
     }
     static func read(_ url: URL) throws -> Profile {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let bytes = try handle.read(upToCount: 65537) ?? Data()
-        guard bytes.count <= 65536 else { throw DisplayIssue("Profile exceeds 64 KB.") }
+        guard let profile = try readIfPresent(url) else {
+            throw DisplayIssue("Profile file not found.")
+        }
+        return profile
+    }
+    private static func readIfPresent(_ url: URL) throws -> Profile? {
+        guard let bytes = try SafeFileIO.readData(from: url, maxBytes: maxBytes) else { return nil }
         var profile = try JSONDecoder().decode(Profile.self, from: bytes)
         if profile.version == 1 {
             if let key = KeyBinding.defaults[Action.recover.rawValue], !profile.shortcuts.values.contains(key) {
@@ -81,9 +89,9 @@ struct ProfileStore {
     }
     func save(_ profile: Profile) throws {
         try profile.validate()
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(profile).write(to: file, options: .atomic)
+        let bytes = try encoder.encode(profile)
+        try SafeFileIO.writeData(bytes, to: file, maxBytes: Self.maxBytes)
     }
 }

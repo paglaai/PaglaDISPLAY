@@ -1,4 +1,140 @@
 import AppKit
+import Darwin
+
+enum SafeFileIO {
+    static func readData(from url: URL, maxBytes: Int) throws -> Data? {
+        try readDataAndStat(from: url, maxBytes: maxBytes)?.data
+    }
+
+    static func readDataAndStat(from url: URL, maxBytes: Int) throws -> (data: Data, stat: stat)? {
+        try readData(from: url, maxBytes: maxBytes) { _ in }
+    }
+
+    static func readData(from url: URL, maxBytes: Int, validateStat: (stat) throws -> Void) throws -> (data: Data, stat: stat)? {
+        guard url.isFileURL else { throw DisplayIssue("Invalid file URL for \(url.lastPathComponent).") }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW)
+        if fd < 0 {
+            let err = errno
+            if err == ENOENT { return nil }
+            if err == ELOOP { throw DisplayIssue("Refusing to read symbolic link at \(url.lastPathComponent).") }
+            throw DisplayIssue("Could not open \(url.lastPathComponent) (\(String(cString: strerror(err)))).")
+        }
+        defer { Darwin.close(fd) }
+
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0 else {
+            throw DisplayIssue("Could not inspect \(url.lastPathComponent).")
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            throw DisplayIssue("Refusing to read non-regular file at \(url.lastPathComponent).")
+        }
+        try validateStat(st)
+
+        let data = try readBoundedBytes(from: fd, maxBytes: maxBytes, label: url.lastPathComponent)
+        return (data, st)
+    }
+
+    static func readBoundedBytes(from fd: Int32, maxBytes: Int, label: String) throws -> Data {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while data.count <= maxBytes {
+            let remaining = (maxBytes + 1) - data.count
+            let toRead = min(buffer.count, remaining)
+            let countRead = buffer.withUnsafeMutableBytes { ptr in
+                Darwin.read(fd, ptr.baseAddress, toRead)
+            }
+            if countRead > 0 {
+                data.append(buffer, count: countRead)
+            } else if countRead == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                throw DisplayIssue("Failed reading \(label) (\(String(cString: strerror(errno)))).")
+            }
+        }
+        guard data.count <= maxBytes else {
+            throw DisplayIssue("\(label) exceeds \(maxBytes) bytes.")
+        }
+        return data
+    }
+
+    static func ensureSafeDirectory(_ directory: URL, posixPermissions: Int16? = nil) throws {
+        guard directory.isFileURL else { throw DisplayIssue("Invalid directory URL.") }
+        var st = stat()
+        if Darwin.lstat(directory.path, &st) == 0 {
+            if (st.st_mode & S_IFMT) == S_IFLNK {
+                throw DisplayIssue("Refusing to use symbolic link directory at \(directory.lastPathComponent).")
+            }
+            guard (st.st_mode & S_IFMT) == S_IFDIR else {
+                throw DisplayIssue("Expected directory at \(directory.lastPathComponent).")
+            }
+        } else {
+            let attrs: [FileAttributeKey: Any]? = posixPermissions.map { [.posixPermissions: NSNumber(value: $0)] }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: attrs)
+            if Darwin.lstat(directory.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+                throw DisplayIssue("Refusing to use symbolic link directory at \(directory.lastPathComponent).")
+            }
+        }
+    }
+
+    static func writeData(_ data: Data, to url: URL, maxBytes: Int, posixPermissions: mode_t = 0o600) throws {
+        guard url.isFileURL else { throw DisplayIssue("Invalid file URL for \(url.lastPathComponent).") }
+        guard data.count <= maxBytes else {
+            throw DisplayIssue("\(url.lastPathComponent) exceeds \(maxBytes) bytes.")
+        }
+        let parent = url.deletingLastPathComponent()
+        try ensureSafeDirectory(parent)
+
+        var existingStat = stat()
+        if Darwin.lstat(url.path, &existingStat) == 0 {
+            if (existingStat.st_mode & S_IFMT) == S_IFLNK {
+                throw DisplayIssue("Refusing to overwrite symbolic link at \(url.lastPathComponent).")
+            }
+            guard (existingStat.st_mode & S_IFMT) == S_IFREG else {
+                throw DisplayIssue("Refusing to overwrite non-regular file at \(url.lastPathComponent).")
+            }
+        }
+
+        let tempURL = parent.appending(path: ".\(url.lastPathComponent).tmp.\(UUID().uuidString)")
+        let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, posixPermissions)
+        guard fd >= 0 else {
+            throw DisplayIssue("Could not create temporary file for \(url.lastPathComponent) (\(String(cString: strerror(errno)))).")
+        }
+
+        var moved = false
+        defer {
+            if !moved { Darwin.unlink(tempURL.path) }
+        }
+
+        do {
+            try data.withUnsafeBytes { rawBuffer in
+                guard let base = rawBuffer.baseAddress else { return }
+                var written = 0
+                while written < data.count {
+                    let n = Darwin.write(fd, base.advanced(by: written), data.count - written)
+                    if n > 0 {
+                        written += n
+                    } else if n < 0 && errno == EINTR {
+                        continue
+                    } else {
+                        throw DisplayIssue("Failed writing \(url.lastPathComponent) (\(String(cString: strerror(errno)))).")
+                    }
+                }
+            }
+            _ = Darwin.fchmod(fd, posixPermissions)
+            Darwin.close(fd)
+        } catch {
+            Darwin.close(fd)
+            throw error
+        }
+
+        guard Darwin.rename(tempURL.path, url.path) == 0 else {
+            throw DisplayIssue("Could not finalize \(url.lastPathComponent) (\(String(cString: strerror(errno)))).")
+        }
+        moved = true
+    }
+}
 
 struct RecoveryState: Codable {
     var protectedDisplay: Hardware?
@@ -48,23 +184,26 @@ struct RecoveryState: Codable {
 
 struct LocalFile<Value: Codable> {
     let url: URL
-    init(_ name: String) { url = URL.applicationSupportDirectory.appending(path: "PaglaDISPLAY/" + name) }
-    init(url: URL) { self.url = url }
+    let maxBytes: Int
+    init(_ name: String, maxBytes: Int = 524_288) {
+        url = URL.applicationSupportDirectory.appending(path: "PaglaDISPLAY/" + name)
+        self.maxBytes = maxBytes
+    }
+    init(url: URL, maxBytes: Int = 524_288) {
+        self.url = url
+        self.maxBytes = maxBytes
+    }
 
     func read() throws -> Value? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let bytes = try handle.read(upToCount: 524289) ?? Data()
-        guard bytes.count <= 524288 else { throw DisplayIssue("Saved display data exceeds 512 KB.") }
+        guard let bytes = try SafeFileIO.readData(from: url, maxBytes: maxBytes) else { return nil }
         return try JSONDecoder().decode(Value.self, from: bytes)
     }
 
-    func write(_ value: Value) throws {
-        let bytes = try JSONEncoder().encode(value)
-        guard bytes.count <= 524288 else { throw DisplayIssue("Display data exceeds 512 KB.") }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try bytes.write(to: url, options: .atomic)
+    func write(_ value: Value, posixPermissions: mode_t = 0o600) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let bytes = try encoder.encode(value)
+        try SafeFileIO.writeData(bytes, to: url, maxBytes: maxBytes, posixPermissions: posixPermissions)
     }
 }
 
