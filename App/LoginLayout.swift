@@ -9,7 +9,7 @@ enum LoginLayout {
     static let headlessSafeModeKey = "headlessSafeModeAutoMirror"
 
     static var headlessSafeModeEnabled: Bool {
-        get { (UserDefaults.standard.object(forKey: headlessSafeModeKey) as? Bool) ?? true }
+        get { (UserDefaults.standard.object(forKey: headlessSafeModeKey) as? Bool) ?? false }
         set { UserDefaults.standard.set(newValue, forKey: headlessSafeModeKey) }
     }
 

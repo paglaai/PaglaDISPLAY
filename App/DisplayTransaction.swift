@@ -267,11 +267,11 @@ struct QuartzDriver: DisplayDriver {
             guard let d = live.first(where: { $0.hardware == desired.hardware }) else {
                 throw DisplayIssue("A display left during preview.")
             }
-            if d.mirrorSource != 0 && desired.mirror == nil {
+            if (d.mirrorSource != 0 || permanent) && desired.mirror == nil {
                 try checked(CGConfigureDisplayMirrorOfDisplay(config, d.id, 0), "Extend desktop")
             }
             if desired.mirror == nil {
-                if old?.mode != desired.mode || d.mirrorSource != 0 {
+                if old?.mode != desired.mode || d.mirrorSource != 0 || permanent {
                     guard let mode = DisplayService.modes(for: d.id).first(where: { Mode($0) == desired.mode }) else {
                         throw DisplayIssue("The selected mode is unavailable.")
                     }
@@ -363,15 +363,23 @@ final class DisplayTransaction {
         guard now() < preview.deadline else { expire(); return }
         do {
             try verify(preview.desired)
-            try? driver.apply(preview.desired, from: preview.desired, permanent: true)
-            previous = preview.before
-            do {
-                try onConfirmed?(preview.desired)
-                finish("Layout saved.")
-            } catch {
-                finish("Layout saved. Keyboard recovery could not be stored: \(error.localizedDescription)")
-            }
-        } catch { revert(reason: error.localizedDescription) }
+        } catch {
+            revert(reason: error.localizedDescription)
+            return
+        }
+        previous = preview.before
+        do {
+            try driver.apply(preview.desired, from: preview.desired, permanent: true)
+        } catch {
+            finish("Layout applied for this session, but could not be saved permanently: \(error.localizedDescription)")
+            return
+        }
+        do {
+            try onConfirmed?(preview.desired)
+            finish("Layout saved.")
+        } catch {
+            finish("Layout saved. Keyboard recovery could not be stored: \(error.localizedDescription)")
+        }
     }
 
     private func verify(_ layout: Layout) throws {

@@ -98,7 +98,7 @@ struct AccountsSettings: View {
     @State private var preferredMode: Mode?
     @State private var presetName: String = ""
     @State private var zoomScaleNote: String = ""
-    @State private var headlessSafeMode: Bool = true
+    @State private var headlessSafeMode: Bool = false
     @State private var appearance: SystemAppearancePreference = .system
     @State private var wallpaperPath: String?
     @State private var screensaverNote: String = ""
@@ -344,7 +344,7 @@ struct AccountsSettings: View {
                 preferredMode = nil
                 presetName = ""
                 zoomScaleNote = ""
-                headlessSafeMode = true
+                headlessSafeMode = false
                 appearance = .system
                 wallpaperPath = nil
                 screensaverNote = ""

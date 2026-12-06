@@ -13,7 +13,7 @@ struct SharedAccountProfile: Codable, Equatable, Sendable {
     var preferredMode: Mode?
     var presetName: String?
     var zoomScaleNote: String = ""
-    var headlessSafeMode: Bool = true
+    var headlessSafeMode: Bool = false
     var appearance: SystemAppearancePreference = .system
     var wallpaperPath: String?
     var screensaverNote: String = ""

@@ -7,7 +7,7 @@ import XCTest
 final class SharedProfilesAndBlindStateTests: XCTestCase {
     private let nativeMode = Mode(id: 1, width: 1920, height: 1080, pixelsWide: 1920, pixelsHigh: 1080, hz: 60)
     private let builtInHardware = Hardware(vendor: 0x0610, model: 0x0002, serial: 0, uuid: "builtin")
-    private let externalHardware = Hardware(vendor: 0x10ac, model: 0xd054, serial: 42, uuid: "dell")
+    private let externalHardware = Hardware(vendor: 0x1e6d, model: 0x5b11, serial: 42, uuid: "external-display")
 
     private func makeDisplay(
         id: CGDirectDisplayID,
@@ -89,6 +89,29 @@ final class SharedProfilesAndBlindStateTests: XCTestCase {
         }
         XCTAssertNil(try store.load(username: "alice"))
         XCTAssertEqual(try store.listUsernames(), ["bob.dev-2"])
+    }
+
+    @MainActor
+    func testHeadlessSafeModeDefaultsToFalseWhenUnset() {
+        let key = LoginLayout.headlessSafeModeKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertFalse(LoginLayout.headlessSafeModeEnabled)
+
+        LoginLayout.headlessSafeModeEnabled = true
+        XCTAssertTrue(LoginLayout.headlessSafeModeEnabled)
+
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertFalse(LoginLayout.headlessSafeModeEnabled)
+        XCTAssertFalse(SharedAccountProfile(username: "alice").headlessSafeMode)
     }
 
     func testSharedProfileRejectsInvalidUsernamesPathsAndSchema() throws {

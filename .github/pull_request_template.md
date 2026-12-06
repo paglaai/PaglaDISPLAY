@@ -5,7 +5,7 @@
 ## Verification
 
 - [ ] Built and ran `PaglaDISPLAY` locally on macOS 14+
-- [ ] Ran `xcodebuild -project PaglaDISPLAY.xcodeproj -scheme PaglaDISPLAY -destination 'platform=macOS,arch=arm64' build test` and all tests pass
+- [ ] Ran `xcodebuild -project PaglaDISPLAY.xcodeproj -scheme PaglaDISPLAY -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO build test` and all tests pass
 - [ ] Hardware behavior checked separately from mocked unit tests (note below if mocked-only)
 
 ## Safety & Design Checklist

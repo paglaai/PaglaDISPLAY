@@ -34,7 +34,7 @@ body:
     id: version
     attributes:
       label: PaglaDISPLAY version
-      placeholder: "e.g., 0.4"
+      placeholder: "e.g., 0.4.1"
     validations:
       required: true
   - type: checkboxes

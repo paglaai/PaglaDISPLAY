@@ -7,10 +7,13 @@ extension Controls {
             let live = try DisplayService.inventory()
             let currentSet = Set(live.map(\.hardware))
             guard currentSet != lastSafeHardwareSet else { return }
-            lastSafeHardwareSet = currentSet
-            guard let desired = try Layout.headlessMirror(displays: live) else { return }
+            guard let desired = try Layout.headlessMirror(displays: live) else {
+                lastSafeHardwareSet = currentSet
+                return
+            }
             let before = try Layout(displays: live, selected: nil)
             try transaction.applyDirectly(desired, from: before)
+            lastSafeHardwareSet = currentSet
             let targetName = live.first(where: { $0.hardware == desired.anchor })?.name ?? "external display"
             monitor.refresh()
             monitor.record("Headless safe mode mirrored built-in screen to \(targetName).")

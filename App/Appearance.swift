@@ -221,7 +221,10 @@ struct WorkspaceSettings: View {
                     let result = SystemControl.applyAppearance(next)
                     appearanceResult = result
                     model.record("System appearance changed to \(next.title): succeeded=\(result.succeeded).")
-                    if !result.succeeded { model.report(result.message) }
+                    if !result.succeeded {
+                        appearance = SystemControl.currentAppearance()
+                        model.report(result.message)
+                    }
                 }
             )) {
                 ForEach(SystemAppearancePreference.allCases) { option in

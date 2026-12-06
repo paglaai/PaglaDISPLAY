@@ -326,4 +326,43 @@ final class ProfileTests: XCTestCase {
         XCTAssertNil(tx.preview)
         XCTAssertEqual(driver.state.first(where: { $0.hardware == internalHardware })?.mirror, externalHardware)
     }
+
+    @MainActor func testConfirmCommitsPermanentlyAndReportsSaved() throws {
+        let driver = MockDriver()
+        let tx = DisplayTransaction(driver: driver)
+        var message = ""
+        tx.onFinish = { message = $0 }
+        let (before, next) = try tx.plan(.preferred, selected: externalHardware, mode: smallerMode)
+        try tx.begin(before: before, desired: next)
+        XCTAssertEqual(driver.writes, 1)
+        XCTAssertEqual(driver.lastPermanent, false)
+
+        tx.confirm()
+        XCTAssertEqual(driver.writes, 2)
+        XCTAssertEqual(driver.lastPermanent, true)
+        XCTAssertNil(tx.preview)
+        XCTAssertEqual(tx.previous, before)
+        XCTAssertEqual(message, "Layout saved.")
+    }
+
+    @MainActor func testConfirmReportsFailureWhenPermanentApplyThrows() throws {
+        let driver = MockDriver()
+        let tx = DisplayTransaction(driver: driver)
+        var message = ""
+        tx.onFinish = { message = $0 }
+        let (before, next) = try tx.plan(.preferred, selected: externalHardware, mode: smallerMode)
+        try tx.begin(before: before, desired: next)
+        XCTAssertEqual(driver.writes, 1)
+        XCTAssertEqual(driver.lastPermanent, false)
+
+        driver.reject = true
+        tx.confirm()
+        XCTAssertEqual(driver.writes, 1)
+        XCTAssertEqual(driver.lastPermanent, false)
+        XCTAssertNil(tx.preview)
+        XCTAssertEqual(tx.previous, before)
+        XCTAssertNotEqual(message, "Layout saved.")
+        XCTAssertTrue(message.contains("could not be saved permanently"))
+        XCTAssertTrue(message.contains("Mocked Quartz failure"))
+    }
 }
