@@ -132,7 +132,7 @@ fi
 
 (
     cd "$DIST_DIR"
-    shasum -a 256 "$(basename "$DMG_PATH")" > "$SHA_PATH"
+    shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$SHA_PATH")"
 )
 
 echo "Done:"

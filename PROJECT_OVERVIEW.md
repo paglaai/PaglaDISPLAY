@@ -25,7 +25,7 @@ PaglaDISPLAY is a native macOS menu bar utility for display inventory, layout re
 Use the shared Xcode scheme `PaglaDISPLAY` and unit test target `PaglaDISPLAYTests`:
 
 ```sh
-xcodebuild -project PaglaDISPLAY.xcodeproj -scheme PaglaDISPLAY -destination 'platform=macOS,arch=arm64' build test
+xcodebuild -project PaglaDISPLAY.xcodeproj -scheme PaglaDISPLAY -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO build test
 ```
 
 To package a Universal (`arm64` + `x86_64`) Release disk image (`dist/PaglaDISPLAY-0.4.1.dmg`) and `.sha256` checksum locally, run `./scripts/build-dmg.sh`. Tagged `v*` releases are also built and published to GitHub Releases via `.github/workflows/release.yml`.

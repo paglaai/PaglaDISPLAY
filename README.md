@@ -50,7 +50,7 @@ Requires Xcode 16+ and the macOS 14 SDK or later. Open `PaglaDISPLAY.xcodeproj`,
 To build and run the automated unit test suite from the terminal:
 
 ```sh
-xcodebuild -project PaglaDISPLAY.xcodeproj -scheme PaglaDISPLAY -destination 'platform=macOS,arch=arm64' build test
+xcodebuild -project PaglaDISPLAY.xcodeproj -scheme PaglaDISPLAY -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO build test
 ```
 
 The project has no third-party dependencies. Release builds enable Hardened Runtime (with minimal AppleEvents entitlement in `App/PaglaDISPLAY.entitlements`) and support Apple Silicon and Intel Macs. To build a Universal Release disk image locally (ad-hoc signed by default, or Developer ID signed and notarized when signing credentials are provided), run:
