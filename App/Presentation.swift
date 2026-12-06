@@ -54,20 +54,20 @@ final class PresentationSession: ObservableObject {
 
 struct StartPresentation: AppIntent {
     static let title: LocalizedStringResource = "Keep displays awake"
-    static let openAppWhenRun = true
+    static let openAppWhenRun = false
     @Parameter(title: "Minutes", default: 30) var minutes: Int
-    @MainActor func perform() async throws -> some IntentResult {
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         try PresentationSession.shared.start(minutes: minutes)
-        return .result()
+        return .result(dialog: IntentDialog("Keeping displays awake for \(minutes) minutes."))
     }
 }
 
 struct EndPresentation: AppIntent {
     static let title: LocalizedStringResource = "End display presentation"
-    static let openAppWhenRun = true
-    @MainActor func perform() async throws -> some IntentResult {
+    static let openAppWhenRun = false
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         try PresentationSession.shared.stop()
-        return .result()
+        return .result(dialog: IntentDialog("Ended display presentation."))
     }
 }
 

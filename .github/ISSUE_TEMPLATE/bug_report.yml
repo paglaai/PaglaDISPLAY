@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a bug or unexpected display behavior in PaglaDISPLAY
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** attach diagnostic exports, serial numbers, account names, Tailscale/LAN IPs, or personal screenshots containing machine identifiers.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the expected behavior vs. what actually occurred.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open PaglaDISPLAY from the menu bar
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version & chip
+      placeholder: "e.g., macOS 15.x, Apple Silicon M2 Pro"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: PaglaDISPLAY version
+      placeholder: "e.g., 0.4"
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I have redacted local account names, display serial numbers, and private IP addresses.
+          required: true

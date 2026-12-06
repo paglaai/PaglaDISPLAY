@@ -1,0 +1,28 @@
+name: Feature request
+description: Propose a display, workspace, or Shortcuts improvement aligned with public Apple frameworks
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow need
+      description: Explain what display or workspace problem this solves.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the UI, Shortcut/AppIntent, or CLI-free macOS workflow.
+    validations:
+      required: true
+  - type: checkboxes
+    id: boundaries
+    attributes:
+      label: Scope alignment
+      options:
+        - label: Can be implemented using public Apple frameworks (no private CoreDisplay/SkyLight APIs).
+          required: false
+        - label: Aligns with PaglaDESIGN v2.2.1 (monochrome ink/paper, meaning-only accents).
+          required: false

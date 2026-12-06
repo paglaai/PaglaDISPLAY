@@ -25,6 +25,17 @@ final class Monitor: NSObject, ObservableObject {
     private var settleTask: Task<Void, Never>?
     @Published private(set) var sessionComparison: [String] = []
     @Published private(set) var reconnected = false
+    @Published private(set) var blindState = BlindStateBaseline(
+        isBlind: false,
+        builtInMarkedUnusable: false,
+        hasBuiltInDisplay: false,
+        builtInAwake: false,
+        awakeExternalCount: 0,
+        totalOnlineCount: 0,
+        reason: "Pending display scan."
+    )
+    var onDisplaysSettled: (() -> Void)?
+    var onSessionResumed: (() -> Void)?
     func scanMachine() {
         guard !scanning else { return }
         scanning = true
@@ -80,8 +91,10 @@ final class Monitor: NSObject, ObservableObject {
             return
         case NSWorkspace.sessionDidBecomeActiveNotification:
             activeSession = true
+            onSessionResumed?()
         case NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification:
             reconnectPending = true
+            onSessionResumed?()
         default: break
         }
         refresh()
@@ -102,10 +115,36 @@ final class Monitor: NSObject, ObservableObject {
                 scheduleObservation()
             }
             readError = nil
+            blindState = DisplayService.blindState(displays: current)
         } catch {
             displays = []
             readError = error.localizedDescription
+            blindState = BlindStateBaseline(
+                isBlind: true,
+                builtInMarkedUnusable: DisplayService.builtInMarkedUnusable,
+                hasBuiltInDisplay: false,
+                builtInAwake: false,
+                awakeExternalCount: 0,
+                totalOnlineCount: 0,
+                reason: error.localizedDescription
+            )
             record("Display inventory unavailable.")
+        }
+    }
+
+    func refreshBlindState() {
+        if readError == nil {
+            blindState = DisplayService.blindState(displays: displays)
+        } else {
+            blindState = BlindStateBaseline(
+                isBlind: true,
+                builtInMarkedUnusable: DisplayService.builtInMarkedUnusable,
+                hasBuiltInDisplay: false,
+                builtInAwake: false,
+                awakeExternalCount: 0,
+                totalOnlineCount: 0,
+                reason: readError ?? "Display inventory unavailable."
+            )
         }
     }
 
@@ -116,6 +155,7 @@ final class Monitor: NSObject, ObservableObject {
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
             guard readError == nil, !displays.isEmpty else { return }
             if reconnectPending { reconnected = true; reconnectPending = false }
+            onDisplaysSettled?()
             if journalEnabled {
                 let snapshot = SessionSnapshot(displays)
                 if awaitingSession, let earlier = savedObservation {

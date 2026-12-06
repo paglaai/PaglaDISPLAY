@@ -6,6 +6,12 @@ import ServiceManagement
 enum LoginLayout {
     // Per-account consent is local to this Mac and is never imported with a display profile.
     static let preferenceKey = "useSavedLayoutAtLogin"
+    static let headlessSafeModeKey = "headlessSafeModeAutoMirror"
+
+    static var headlessSafeModeEnabled: Bool {
+        get { (UserDefaults.standard.object(forKey: headlessSafeModeKey) as? Bool) ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: headlessSafeModeKey) }
+    }
 
     static func isLoginLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
         guard let event, event.eventClass == kCoreEventClass, event.eventID == kAEOpenApplication else { return false }

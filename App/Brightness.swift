@@ -46,7 +46,7 @@ actor BrightnessController {
         try checkIdentity(display)
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOFramebuffer"), &iterator) == KERN_SUCCESS else {
-            throw DisplayIssue("Framebuffer discovery unavailable.")
+            throw DisplayIssue("Public IOFramebuffer discovery is unavailable on this Mac. On Apple Silicon, external displays do not expose public I2C DDC/CI without private APIs; use the monitor’s physical buttons.")
         }
         defer { IOObjectRelease(iterator) }
         var matches: [io_service_t] = []
@@ -61,7 +61,7 @@ actor BrightnessController {
         }
         var buses: IOItemCount = 0
         guard matches.count == 1, IOFBGetI2CInterfaceCount(matches[0], &buses) == kIOReturnSuccess, buses == 1 else {
-            throw DisplayIssue("No unique public DDC/CI bus for this connection. Use the monitor’s brightness buttons.")
+            throw DisplayIssue("No unique public IOFramebuffer DDC/CI bus is available for this connection. Apple Silicon external ports do not expose public I2C DDC/CI without private APIs; use the monitor’s physical buttons.")
         }
         var interface: io_service_t = 0
         guard IOFBCopyI2CInterfaceForBus(matches[0], 0, &interface) == kIOReturnSuccess else { throw DisplayIssue("Monitor bus unavailable.") }
@@ -145,7 +145,10 @@ struct BrightnessControl: View {
                 Button("Apply \(Int(value))% brightness") { run(write: true) }
             }
             Button("Check hardware brightness") { run(write: false) }
-            if let note { Text(note).textSelection(.enabled) }
+            Text("Public DDC/CI uses IOFramebuffer I2C where supported by macOS; Apple Silicon Macs do not expose public DDC/CI buses over external ports without private APIs.")
+                .font(PaglaDesign.caption)
+                .foregroundStyle(PaglaDesign.muted)
+            if let note { DesignWarning(text: note).textSelection(.enabled) }
         }.disabled(busy)
     }
     private func run(write: Bool) {

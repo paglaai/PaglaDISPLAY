@@ -85,6 +85,9 @@ struct StatusMenu: View {
     @Environment(\.openSettings) private var openSettings
     var body: some View {
         Text("\(model.displays.activeDisplays.count) active · \(model.displays.count) online")
+        if model.blindState.isBlind {
+            Text("Blind baseline: \(model.blindState.reason)")
+        }
         ForEach(model.displays) { display in
             Text("\(display.name)\(display.primary ? " · Primary" : "")")
             Text("\(display.mode?.summary ?? "Mode unavailable") · Mirror \(display.mirrored ? "on" : "off")")
@@ -93,7 +96,32 @@ struct StatusMenu: View {
         if let error = model.readError { Text(error) }
         if let message = model.message { Text(message) }
         Divider()
+        Toggle("Headless safe mode (auto-mirror)", isOn: $controls.headlessSafeMode)
         PresentationMenu(report: model.report)
+        Menu("Workspace & Appearance") {
+            Button("Gather off-screen windows") {
+                do {
+                    let report = try WorkspaceManager.gatherOffScreenWindows(promptIfNeeded: true, builtInMarkedUnusable: controls.builtInMarkedUnusable)
+                    model.report(report.message)
+                } catch { model.report(error.localizedDescription) }
+            }
+            Button("Tile front window Left") { tileWindow(.leftHalf) }
+            Button("Tile front window Right") { tileWindow(.rightHalf) }
+            Button("Tile front window Full") { tileWindow(.fullScreen) }
+            Divider()
+            Button("Appearance: Light") { setTheme(.light) }
+            Button("Appearance: Dark") { setTheme(.dark) }
+            Button("Appearance: Auto") { setTheme(.system) }
+        }
+        if !controls.airPlayLibrary.targets.isEmpty {
+            Menu("Connect Wireless / AirPlay") {
+                ForEach(controls.airPlayLibrary.targets) { target in
+                    Button(target.name) {
+                        Task { await controls.connectAirPlayTarget(named: target.name) }
+                    }
+                }
+            }
+        }
         if model.reconnected && !controls.presets.items.isEmpty {
             Menu("Presets after reconnect") { ReconnectRows(model: model, controls: controls) }
         }
@@ -101,9 +129,21 @@ struct StatusMenu: View {
             Button(action.title) { controls.request(action) }.disabled(controls.unavailable(action) != nil)
         }
         Divider()
-        Button("Settings…") { NSApp.activate(ignoringOtherApps: true); openSettings() }
+        Button("Settings…") { NSApp.activate(); openSettings() }
         Button("Refresh", action: model.refresh)
         Divider()
         Button("Quit PaglaDISPLAY") { NSApp.terminate(nil) }
+    }
+
+    private func tileWindow(_ layout: WorkspaceTileLayout) {
+        do {
+            let report = try WorkspaceManager.tileFrontmostWindow(layout, promptIfNeeded: true, builtInMarkedUnusable: controls.builtInMarkedUnusable)
+            model.report(report.message)
+        } catch { model.report(error.localizedDescription) }
+    }
+
+    private func setTheme(_ preference: SystemAppearancePreference) {
+        let result = SystemControl.applyAppearance(preference)
+        if !result.succeeded { model.report(result.message) }
     }
 }

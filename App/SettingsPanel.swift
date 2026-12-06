@@ -1,13 +1,26 @@
 import SwiftUI
 
 private enum Page: String, CaseIterable, Identifiable {
-    case overview = "Overview", presets = "Presets", displays = "Displays", shortcuts = "Shortcuts", appearance = "Appearance", safety = "Session Safety"
+    case overview = "Overview"
+    case displays = "Displays"
+    case workspace = "Workspace"
+    case presets = "Presets"
+    case remoteTV = "Remote & TV"
+    case accounts = "Accounts"
+    case shortcuts = "Shortcuts"
+    case appearance = "Appearance"
+    case safety = "Session Safety"
+
     var id: Self { self }
+
     var symbol: String {
         switch self {
         case .overview: "gauge.with.dots.needle.50percent"
-        case .presets: "square.stack"
         case .displays: "display.2"
+        case .workspace: "macwindow.on.rectangle"
+        case .presets: "square.stack"
+        case .remoteTV: "airplayvideo"
+        case .accounts: "person.2"
         case .shortcuts: "keyboard"
         case .appearance: "photo.on.rectangle"
         case .safety: "checklist"
@@ -18,91 +31,119 @@ private enum Page: String, CaseIterable, Identifiable {
 struct SettingsPanel: View {
     @ObservedObject var model: Monitor
     @ObservedObject var controls: Controls
-    @State private var page: Page = .overview
+    @State private var selection: Page? = .overview
+
+    private var activePage: Page { selection ?? .overview }
+
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("PaglaDISPLAY")
-                    .font(PaglaDesign.wordmark).tracking(-0.44)
-                    .padding(.horizontal, 12).padding(.vertical, 24)
-                ForEach(Page.allCases) { item in
-                    Button {
-                        page = item
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: item.symbol).frame(width: 24).accessibilityHidden(true)
-                            Text(item.rawValue)
-                        }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12).frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .background(page == item ? PaglaDesign.ink.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(alignment: .leading) {
-                        if page == item { Capsule().fill(PaglaDesign.accent).frame(width: 2, height: 16) }
-                    }
-                    .accessibilityAddTraits(page == item ? .isSelected : [])
-                }
-                Spacer()
-                Text("v\(PaglaDesign.appVersion)")
-                    .font(PaglaDesign.caption).foregroundStyle(PaglaDesign.muted).padding(12)
-            }
-            .padding(.horizontal, 8).frame(width: 184).background(PaglaDesign.surface)
-            Divider()
+        NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(page.rawValue).font(PaglaDesign.title).tracking(-0.72).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if page == .displays || page == .safety || page == .overview {
-                        Button { model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                            .help("Refresh display inventory").accessibilityLabel("Refresh display inventory")
-                    }
-                }.padding(.horizontal, 24).padding(.vertical, 16)
+                Text("PaglaDISPLAY")
+                    .font(PaglaDesign.wordmark)
+                    .tracking(-0.4)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
+                    .padding(.bottom, 8)
+                List(Page.allCases, selection: $selection) { item in
+                    Label(item.rawValue, systemImage: item.symbol)
+                        .tag(item)
+                }
+                .listStyle(.sidebar)
                 Divider()
+                Text("v\(PaglaDesign.appVersion)")
+                    .font(PaglaDesign.caption)
+                    .foregroundStyle(PaglaDesign.muted)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+            }
+            .background(PaglaDesign.surface)
+            .navigationSplitViewColumnWidth(min: 184, ideal: 208, max: 248)
+        } detail: {
+            VStack(alignment: .leading, spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        switch page {
-                    case .overview: PreflightView(model: model, controls: controls, openDisplays: { page = .displays }, openAppearance: { page = .appearance })
-                    case .presets: PresetSettings(controls: controls, model: model)
-                    case .displays:
-                        DisplayInventory(model: model, controls: controls)
-                        DisplayProfiles(model: model, controls: controls)
-                        Button("Open System Settings…") { AppearanceService.settings(monitor: model) }
-                        Text("Preview changes on the working desktop. Save a confirmed layout in Presets.")
-                            .font(PaglaDesign.small).foregroundStyle(PaglaDesign.muted)
-                    case .shortcuts: ShortcutSettings(controls: controls)
-                    case .appearance: AppearanceSettings(model: model, controls: controls)
-                    case .safety:
-                        if let confirmed = controls.recovery.lastVisible {
-                            DesignSection("Since the last visible layout") {
-                                Text("Confirmed \(confirmed.time.formatted())")
-                                if let error = model.readError { DesignWarning(text: error) }
-                                else {
-                                    let changes = SessionSnapshot(model.displays).differences(from: confirmed)
-                                    ForEach(Array(changes.enumerated()), id: \.offset) { Text($0.element) }
+                    VStack(alignment: .leading, spacing: 20) {
+                        BlindStateBanner(model: model, controls: controls) {
+                            selection = .remoteTV
+                        }
+                        switch activePage {
+                        case .overview:
+                            PreflightView(
+                                model: model,
+                                controls: controls,
+                                openDisplays: { selection = .displays },
+                                openAppearance: { selection = .appearance }
+                            )
+                        case .displays:
+                            DisplayInventory(model: model, controls: controls)
+                            DisplayProfiles(model: model, controls: controls)
+                            HStack {
+                                Button("Open System Settings…") { _ = SystemControl.openDisplaySettings() }
+                                Button("Workspace & Tiling…") { selection = .workspace }
+                            }
+                            Text("Preview changes on the working desktop. Save a confirmed layout in Presets.")
+                                .font(PaglaDesign.small)
+                                .foregroundStyle(PaglaDesign.muted)
+                        case .workspace:
+                            WorkspaceSettings(model: model, controls: controls)
+                        case .presets:
+                            PresetSettings(controls: controls, model: model)
+                        case .remoteTV:
+                            RemoteTVSettings(model: model, controls: controls)
+                        case .accounts:
+                            AccountsSettings(model: model, controls: controls)
+                        case .shortcuts:
+                            ShortcutSettings(controls: controls)
+                        case .appearance:
+                            AppearanceSettings(model: model, controls: controls)
+                        case .safety:
+                            if let confirmed = controls.recovery.lastVisible {
+                                DesignSection("Since the last visible layout") {
+                                    Text("Confirmed \(confirmed.time.formatted())")
+                                    if let error = model.readError { DesignWarning(text: error) }
+                                    else {
+                                        let changes = SessionSnapshot(model.displays).differences(from: confirmed)
+                                        ForEach(Array(changes.enumerated()), id: \.offset) { Text($0.element) }
+                                    }
                                 }
                             }
+                            SafetySettings(model: model)
                         }
-                        SafetySettings(model: model)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
-                }.id(page).disabled(controls.busy)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+                }
+                .id(activePage)
+                .disabled(controls.busy)
+
                 if let message = model.message {
                     Divider()
                     HStack(alignment: .firstTextBaseline) {
                         Text(message).font(PaglaDesign.small).textSelection(.enabled)
                         Spacer()
                         Button { model.message = nil } label: { Image(systemName: "xmark") }
-                            .buttonStyle(.plain).accessibilityLabel("Dismiss message")
-                    }.padding(12)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss message")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(PaglaDesign.surface)
+                }
+            }
+            .background(PaglaDesign.paper)
+            .navigationTitle(activePage.rawValue)
+            .toolbar {
+                if activePage == .overview || activePage == .displays || activePage == .workspace || activePage == .remoteTV || activePage == .safety {
+                    ToolbarItem(placement: .automatic) {
+                        Button { model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                            .help("Refresh display inventory")
+                            .accessibilityLabel("Refresh display inventory")
+                    }
                 }
             }
         }
         .font(PaglaDesign.body)
         .foregroundStyle(PaglaDesign.ink)
-        .background(PaglaDesign.paper)
-        .frame(minWidth: 736, idealWidth: 832, maxWidth: 928, minHeight: 432, idealHeight: 592, maxHeight: 736)
+        .frame(minWidth: 760, minHeight: 480)
     }
 }
 
@@ -124,10 +165,7 @@ private struct DisplayInventory: View {
                         }
                         Spacer()
                         if d.primary {
-                            HStack(spacing: 8) {
-                                Circle().fill(PaglaDesign.accent).frame(width: 8, height: 8)
-                                Text("Primary").font(PaglaDesign.small)
-                            }
+                            DesignStatusBadge(text: "Primary", color: PaglaDesign.accent)
                         }
                     }
                     DisclosureGroup("Display details") {

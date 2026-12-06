@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
@@ -9,12 +8,7 @@ enum AppearanceService {
 
     static func checkImage(_ path: String?) throws -> URL {
         guard let path, !path.isEmpty else { throw DisplayIssue("Choose a local wallpaper image first.") }
-        let url = URL(fileURLWithPath: path)
-        guard FileManager.default.isReadableFile(atPath: path),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0 else {
-            throw DisplayIssue("The selected image is missing, unreadable or unsupported. Choose it again in this account.")
-        }
-        return url
+        return try SharedProfileStore.validateWallpaperImage(at: path)
     }
 
     @MainActor static func apply(profile: Profile) throws -> [String] {
@@ -149,6 +143,172 @@ private struct LoginItemSettings: View {
         case .notRegistered: "Off"
         case .notFound: "Service unavailable"
         @unknown default: "Unknown"
+        }
+    }
+}
+
+struct WorkspaceSettings: View {
+    @ObservedObject var model: Monitor
+    @ObservedObject var controls: Controls
+    @State private var appearance = SystemControl.currentAppearance()
+    @State private var appearanceResult: SystemAppearanceResult?
+    @State private var workspaceNote: String?
+    @State private var accessibilityTrusted = WorkspaceManager.isAccessibilityTrusted(prompt: false)
+
+    var body: some View {
+        DesignSection("Window rescue & split tiling") {
+            LabeledContent("Accessibility control") {
+                HStack(spacing: 8) {
+                    DesignStatusBadge(
+                        text: accessibilityTrusted ? "Granted" : "Permission required",
+                        color: accessibilityTrusted ? PaglaDesign.success : PaglaDesign.warning
+                    )
+                    Button("Accessibility Privacy…") {
+                        _ = SystemControl.openAccessibilityPrivacySettings()
+                    }
+                }
+            }
+            HStack(spacing: 10) {
+                Button("Gather off-screen windows") {
+                    runWorkspaceAction {
+                        try WorkspaceManager.gatherOffScreenWindows(
+                            promptIfNeeded: true,
+                            builtInMarkedUnusable: controls.builtInMarkedUnusable
+                        )
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(PaglaDesign.accent)
+            }
+            Text("Moves stray windows back onto the visible screen, or tiles the frontmost active app window.")
+                .font(PaglaDesign.small)
+                .foregroundStyle(PaglaDesign.muted)
+            HStack(spacing: 8) {
+                Button("Left Half") {
+                    tile(.leftHalf)
+                }
+                Button("Right Half") {
+                    tile(.rightHalf)
+                }
+                Button("Full Screen") {
+                    tile(.fullScreen)
+                }
+                Button("Center") {
+                    tile(.center)
+                }
+                Button("Side-by-Side") {
+                    runWorkspaceAction {
+                        try WorkspaceManager.tileSideBySide(
+                            promptIfNeeded: true,
+                            builtInMarkedUnusable: controls.builtInMarkedUnusable
+                        )
+                    }
+                }
+            }
+            if let workspaceNote {
+                Text(workspaceNote)
+                    .font(PaglaDesign.small)
+                    .foregroundStyle(PaglaDesign.muted)
+                    .textSelection(.enabled)
+            }
+        }
+
+        DesignSection("System appearance") {
+            Picker("System theme", selection: Binding(
+                get: { appearance },
+                set: { next in
+                    appearance = next
+                    let result = SystemControl.applyAppearance(next)
+                    appearanceResult = result
+                    model.record("System appearance changed to \(next.title): succeeded=\(result.succeeded).")
+                    if !result.succeeded { model.report(result.message) }
+                }
+            )) {
+                ForEach(SystemAppearancePreference.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            if let result = appearanceResult {
+                if result.succeeded {
+                    Text(result.message).font(PaglaDesign.small).foregroundStyle(PaglaDesign.muted)
+                } else {
+                    DesignWarning(text: result.message)
+                    if result.permissionDenied {
+                        Button("Open Automation Privacy…") {
+                            _ = SystemControl.openAutomationPrivacySettings()
+                        }
+                    }
+                }
+            }
+            Button("Open macOS Appearance Settings…") {
+                _ = SystemControl.openAppearanceSettings()
+            }
+        }
+
+        DesignSection("Zoom & display scaling") {
+            let candidates = model.displays.filter { !$0.asleep && ($0.active || $0.mirrored) && $0.mirrorSource == 0 }
+            if candidates.isEmpty {
+                Text("No active primary or mirror-source display available for mode scaling.")
+                    .font(PaglaDesign.small)
+                    .foregroundStyle(PaglaDesign.muted)
+            } else {
+                ForEach(candidates) { d in
+                    LabeledContent {
+                        Menu(d.mode?.summary ?? "Choose mode…") {
+                            ForEach(d.modes, id: \.self) { mode in
+                                let scale = Double(mode.pixelsWide) / Double(max(1, mode.width))
+                                Button("\(mode.summary) · \(scale.formatted(.number.precision(.fractionLength(0...2))))×") {
+                                    controls.requestMode(mode, on: d)
+                                }
+                                .disabled(mode == d.mode)
+                            }
+                        }
+                        .disabled(d.modes.isEmpty || controls.busy)
+                    } label: {
+                        Text(d.name)
+                        if d.primary { Text("Primary scaling target").font(PaglaDesign.caption).foregroundStyle(PaglaDesign.muted) }
+                    }
+                }
+            }
+            HStack {
+                Button("Open macOS Zoom Settings…") {
+                    _ = SystemControl.openZoomSettings()
+                }
+                Button("Open macOS Displays Settings…") {
+                    _ = SystemControl.openDisplaySettings()
+                }
+            }
+        }
+        .onAppear {
+            appearance = SystemControl.currentAppearance()
+            accessibilityTrusted = WorkspaceManager.isAccessibilityTrusted(prompt: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            appearance = SystemControl.currentAppearance()
+            accessibilityTrusted = WorkspaceManager.isAccessibilityTrusted(prompt: false)
+        }
+    }
+
+    private func tile(_ layout: WorkspaceTileLayout) {
+        runWorkspaceAction {
+            try WorkspaceManager.tileFrontmostWindow(
+                layout,
+                promptIfNeeded: true,
+                builtInMarkedUnusable: controls.builtInMarkedUnusable
+            )
+        }
+    }
+
+    private func runWorkspaceAction(_ work: () throws -> WorkspaceOperationReport) {
+        accessibilityTrusted = WorkspaceManager.isAccessibilityTrusted(prompt: false)
+        do {
+            let report = try work()
+            workspaceNote = report.message
+            model.record(report.message)
+        } catch {
+            workspaceNote = error.localizedDescription
+            model.report(error.localizedDescription)
         }
     }
 }

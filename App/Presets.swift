@@ -39,12 +39,17 @@ struct DisplayPreset: Identifiable, Codable, Equatable {
 }
 
 struct PresetLibrary: Codable {
+    static let maxPresets = 64
+    static let maxFileBytes = 524_288
     var items: [DisplayPreset] = []
     func preferred(for layout: Layout) -> DisplayPreset? {
         let devices = Set(layout.placements.map(\.hardware))
         return items.first { $0.isDefault && $0.devices == devices }
     }
     mutating func add(name: String, layout: Layout, displays: [Display] = []) throws {
+        guard items.count < Self.maxPresets else {
+            throw DisplayIssue("Preset library is limited to \(Self.maxPresets) presets.")
+        }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...64).contains(clean.count), !items.contains(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) else {
             throw DisplayIssue("Choose a unique preset name of 1–64 characters.")
@@ -57,12 +62,17 @@ struct PresetLibrary: Codable {
     }
     static let url = URL.applicationSupportDirectory.appending(path: "PaglaDISPLAY/presets.json")
     static func read(from url: URL = url) throws -> Self {
-        guard FileManager.default.fileExists(atPath: url.path) else { return Self() }
-        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        let library = try LocalFile<Self>(url: url, maxBytes: maxFileBytes).read() ?? Self()
+        guard library.items.count <= maxPresets else {
+            throw DisplayIssue("Preset library exceeds maximum of \(maxPresets) presets.")
+        }
+        return library
     }
     func write(to url: URL = url) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        guard items.count <= Self.maxPresets else {
+            throw DisplayIssue("Preset library exceeds maximum of \(Self.maxPresets) presets.")
+        }
+        try LocalFile<Self>(url: url, maxBytes: Self.maxFileBytes).write(self)
     }
 }
 
