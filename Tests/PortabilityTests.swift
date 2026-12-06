@@ -11,32 +11,33 @@ final class PortabilityTests: XCTestCase {
     }
 
     func testLaptopAndHeadlessDesktopAndProtectedHost() throws {
+        let missingProtected = Hardware(vendor: 99, model: 17, serial: 999, uuid: nil)
         for builtIn in [false, true] {
             let solo = [display(1, builtIn: builtIn, primary: true)]
-            let current = try Layout(displays: solo, selected: nil, protectDell: false)
+            let current = try Layout(displays: solo, selected: nil)
             XCTAssertTrue(try current.target(.preferred, displays: solo, mode: nil, previous: nil).matches(current))
-            XCTAssertThrowsError(try Layout(displays: solo, selected: nil, protectDell: true))
+            XCTAssertThrowsError(try Layout(displays: solo, selected: nil, protected: missingProtected))
             XCTAssertThrowsError(try current.target(.mirror, displays: solo, mode: nil, previous: nil))
         }
-        XCTAssertThrowsError(try Layout(displays: [], selected: nil, protectDell: false))
+        XCTAssertThrowsError(try Layout(displays: [], selected: nil))
     }
 
     func testMixedMonitorsDoNotDependOnEnumerationOrder() throws {
         let a = display(1, primary: true), b = display(2, x: 1920), c = display(3, x: 3840)
-        let current = try Layout(displays: [a,b,c], selected: b.hardware, protectDell: false)
-        XCTAssertEqual(current, try Layout(displays: [c,a,b], selected: b.hardware, protectDell: false))
+        let current = try Layout(displays: [a,b,c], selected: b.hardware)
+        XCTAssertEqual(current, try Layout(displays: [c,a,b], selected: b.hardware))
         let mirror = try current.target(.mirror, displays: [a,b,c], mode: nil, previous: nil)
         XCTAssertEqual(mirror.placements.filter { $0.mirror == b.hardware }.count, 2)
         XCTAssertEqual(mirror.placements[0].origin, .zero)
         let extend = try current.target(.preferred, displays: [a,b,c], mode: nil, previous: nil)
         XCTAssertEqual(Set(extend.placements.map { $0.origin.x }), [-1920, 0, 1920])
-        XCTAssertThrowsError(try Layout(displays: [a,b,b], selected: nil, protectDell: false))
+        XCTAssertThrowsError(try Layout(displays: [a,b,b], selected: nil))
     }
 
     func testNamedDefaultsPersistPerHardwareSetAndRejectStaleModes() throws {
         let a = display(1, primary: true), b = display(2, x: 1920)
-        let pair = try Layout(displays: [a,b], selected: nil, protectDell: false)
-        let single = try Layout(displays: [a], selected: nil, protectDell: false)
+        let pair = try Layout(displays: [a,b], selected: nil)
+        let single = try Layout(displays: [a], selected: nil)
         var library = PresetLibrary()
         try library.add(name: "Desk", layout: pair)
         try library.add(name: "Presentation", layout: pair.target(.mirror, displays: [a,b], mode: nil, previous: nil))

@@ -23,22 +23,26 @@ struct Placement: Codable, Equatable {
 
 struct Layout: Equatable {
     let anchor: Hardware
-    let ownerMirrorPair: Bool
     var placements: [Placement]
 
-    init(displays: [Display], selected: Hardware?, protectDell: Bool = HostPolicy.protectDell) throws {
+    init(displays: [Display], selected: Hardware?, protected: Hardware? = nil) throws {
         let participating = displays.filter { !$0.builtIn || $0.active || $0.primary || $0.mirrored || $0.mirrorSource != 0 }
         guard !participating.isEmpty else { throw DisplayIssue("No participating displays. Wake the monitor and refresh.") }
         guard Set(participating.map(\.hardware)).count == participating.count else {
             throw DisplayIssue("Display identities are ambiguous. Layout previews are unavailable.")
         }
-        let protected = participating.filter(\.isDell)
-        if protectDell && (protected.count != 1 || protected[0].asleep) {
-            throw DisplayIssue("The protected display must be connected and awake before previewing a layout.")
+        let protectedDisplay: Display?
+        if let protected {
+            guard let match = participating.first(where: { $0.hardware == protected && !$0.asleep }) else {
+                throw DisplayIssue("The protected display must be connected and awake before previewing a layout.")
+            }
+            protectedDisplay = match
+        } else {
+            protectedDisplay = nil
         }
         let preferred: Display?
         if let selected { preferred = participating.first { $0.hardware == selected } }
-        else { preferred = protectDell ? protected.first : participating.first(where: \.primary) }
+        else { preferred = protectedDisplay ?? participating.first(where: \.primary) }
         guard let preferred, !preferred.asleep else { throw DisplayIssue("Preferred display unavailable. Select a connected display.") }
         let primaries = participating.filter(\.primary)
         guard primaries.count == 1, let primary = primaries.first, primary.active,
@@ -46,7 +50,6 @@ struct Layout: Equatable {
             throw DisplayIssue("The primary display could not be verified.")
         }
         anchor = preferred.hardware
-        ownerMirrorPair = preferred.isDell && participating.count == 2 && participating.contains(where: \.builtIn)
         let ordered = participating.filter { $0.id != preferred.id }.sorted { $0.hardware.sortKey < $1.hardware.sortKey }
         placements = try ([preferred] + ordered).map { d in
             let source = participating.first { $0.id == d.mirrorSource && $0.id != d.id }
@@ -61,18 +64,6 @@ struct Layout: Equatable {
             return Placement(hardware: d.hardware, mode: mode, origin: d.origin,
                              mirror: source?.hardware)
         }
-    }
-
-    var loginTarget: Layout {
-        var next = self
-        guard ownerMirrorPair else { return self }
-        next.placements[0].origin = .zero
-        next.placements[0].mirror = placements[1].hardware
-        if placements.count == 2 {
-            next.placements[1].origin = .zero
-            next.placements[1].mirror = nil
-        }
-        return next
     }
 
     func target(_ action: Action, displays: [Display], mode: Mode?, previous: Layout?) throws -> Layout {
@@ -120,15 +111,14 @@ struct Layout: Equatable {
         }
     }
 
-    func recommended(displays: [Display], protectDell: Bool = HostPolicy.protectDell) throws -> Layout {
-        guard protectDell else { return try target(.preferred, displays: displays, mode: nil, previous: nil) }
-        guard let dell = displays.first(where: \.isDell),
-              let dellIndex = placements.firstIndex(where: { $0.hardware == dell.hardware }) else {
-            throw DisplayIssue("The protected Dell is unavailable.")
+    func recommended(displays: [Display], protected: Hardware? = nil) throws -> Layout {
+        guard let protected else { return try target(.preferred, displays: displays, mode: nil, previous: nil) }
+        guard let protectedDisplay = displays.first(where: { $0.hardware == protected && !$0.asleep }),
+              let protectedIndex = placements.firstIndex(where: { $0.hardware == protectedDisplay.hardware }) else {
+            throw DisplayIssue("The protected display is unavailable.")
         }
-        if ownerMirrorPair { return loginTarget }
-        let panel = displays.first { d in d.builtIn && placements.contains { $0.hardware == d.hardware } }
-        let primary = panel?.hardware ?? dell.hardware
+        let panel = displays.first { d in d.builtIn && !d.asleep && placements.contains { $0.hardware == d.hardware } }
+        let primary = panel?.hardware ?? protectedDisplay.hardware
         guard let primaryPlacement = placements.first(where: { $0.hardware == primary }) else {
             throw DisplayIssue("The requested primary display is unavailable.")
         }
@@ -138,7 +128,7 @@ struct Layout: Equatable {
             if old.hardware == primary {
                 next.placements[i].origin = .zero
                 next.placements[i].mirror = nil
-            } else if (panel != nil && i == dellIndex) || old.mirror == primary || (panel != nil && old.mirror == dell.hardware) {
+            } else if (panel != nil && i == protectedIndex) || old.mirror == primary || (panel != nil && old.mirror == protectedDisplay.hardware) {
                 next.placements[i].origin = .zero
                 next.placements[i].mirror = primary
             } else if old.mirror == nil {
@@ -155,6 +145,51 @@ struct Layout: Equatable {
         return next
     }
 
+    static func headlessMirror(displays: [Display]) throws -> Layout? {
+        let current = try Layout(displays: displays, selected: nil)
+        let externals = displays.filter { !$0.builtIn && !$0.asleep && ($0.active || $0.mirrored) }
+        guard let builtIn = displays.first(where: { $0.builtIn && !$0.asleep }),
+              let target = externals.first(where: \.primary) ?? externals.first,
+              current.placements.contains(where: { $0.hardware == builtIn.hardware }),
+              current.placements.contains(where: { $0.hardware == target.hardware }) else {
+            return nil
+        }
+
+        var next = try Layout(displays: displays, selected: target.hardware)
+        var right = CGFloat(next.placements[0].mode.width)
+        for i in next.placements.indices {
+            let hardware = next.placements[i].hardware
+            if hardware == target.hardware {
+                next.placements[i].origin = .zero
+                next.placements[i].mirror = nil
+            } else if hardware == builtIn.hardware {
+                next.placements[i].origin = .zero
+                next.placements[i].mirror = target.hardware
+            } else if next.placements[i].mirror != nil {
+                next.placements[i].origin = .zero
+                next.placements[i].mirror = target.hardware
+            } else {
+                next.placements[i].origin = CGPoint(x: right, y: 0)
+                right += CGFloat(next.placements[i].mode.width)
+            }
+        }
+        try next.validateModes(displays)
+        return next.matches(current) ? nil : next
+    }
+
+    static func blindState(displays: [Display], builtInMarkedUnusable: Bool = false) -> BlindStateBaseline {
+        displays.blindStateBaseline(builtInMarkedUnusable: builtInMarkedUnusable)
+    }
+
+    static func isBlindState(displays: [Display], builtInMarkedUnusable: Bool = false) -> Bool {
+        displays.isBlindState(builtInMarkedUnusable: builtInMarkedUnusable)
+    }
+
+    func hasExternalPlacement(in displays: [Display]) -> Bool {
+        let externalHardware = Set(displays.awakeExternalDisplays.map(\.hardware))
+        return placements.contains { externalHardware.contains($0.hardware) }
+    }
+
     func matches(_ actual: Layout) -> Bool {
         guard anchor == actual.anchor, placements.count == actual.placements.count else { return false }
         return zip(placements, actual.placements).allSatisfy { expected, observed in
@@ -167,11 +202,15 @@ struct Layout: Equatable {
 @MainActor
 protocol DisplayDriver {
     func inventory() throws -> [Display]
+    func apply(_ layout: Layout, from snapshot: Layout, permanent: Bool) throws
     func apply(_ layout: Layout, from snapshot: Layout) throws
     func restore(_ snapshot: Layout) throws
 }
 
 extension DisplayDriver {
+    func apply(_ layout: Layout, from snapshot: Layout, permanent: Bool) throws {
+        try apply(layout, from: snapshot)
+    }
     func restore(_ snapshot: Layout) throws {
         let current = try Layout(displays: inventory(), selected: snapshot.anchor)
         if !snapshot.matches(current) { try apply(snapshot, from: current) }
@@ -183,12 +222,16 @@ struct QuartzDriver: DisplayDriver {
     func inventory() throws -> [Display] { try DisplayService.inventory() }
 
     func apply(_ layout: Layout, from snapshot: Layout) throws {
+        try apply(layout, from: snapshot, permanent: false)
+    }
+
+    func apply(_ layout: Layout, from snapshot: Layout, permanent: Bool) throws {
         let live = try inventory()
-        let current = try Layout(displays: live, selected: layout.anchor)
-        guard current == snapshot, current.placements.map(\.hardware) == layout.placements.map(\.hardware) else {
+        let current = try Layout(displays: live, selected: snapshot.anchor)
+        guard current == snapshot, Set(current.placements.map(\.hardware)) == Set(layout.placements.map(\.hardware)) else {
             throw DisplayIssue("Topology changed before the transaction. Refresh and try again.")
         }
-        try submit(layout, live: live, current: current)
+        try submit(layout, live: live, current: current, permanent: permanent)
     }
 
     func restore(_ snapshot: Layout) throws {
@@ -204,13 +247,13 @@ struct QuartzDriver: DisplayDriver {
                   live.allSatisfy({ !$0.asleep }), live.contains(where: { $0.hardware == snapshot.anchor }) else {
                 throw DisplayIssue("Connected hardware no longer matches the recovery snapshot.")
             }
-            try submit(snapshot, live: live, current: nil)
+            try submit(snapshot, live: live, current: nil, permanent: false)
             return
         }
         if !snapshot.matches(current) { try apply(snapshot, from: current) }
     }
 
-    private func submit(_ layout: Layout, live: [Display], current: Layout?) throws {
+    private func submit(_ layout: Layout, live: [Display], current: Layout?, permanent: Bool) throws {
         try layout.validateModes(live)
         var config: CGDisplayConfigRef?
         try checked(CGBeginDisplayConfiguration(&config), "Begin preview")
@@ -234,13 +277,13 @@ struct QuartzDriver: DisplayDriver {
                     }
                     try checked(CGConfigureDisplayWithDisplayMode(config, d.id, mode, nil), "Select mode")
                 }
-                if old?.origin != desired.origin || d.mirrorSource != 0 {
+                if old?.origin != desired.origin || d.mirrorSource != 0 || permanent {
                     guard let x = Int32(exactly: desired.origin.x), let y = Int32(exactly: desired.origin.y) else {
                         throw DisplayIssue("Unsupported display origin.")
                     }
                     try checked(CGConfigureDisplayOrigin(config, d.id, x, y), "Position display")
                 }
-            } else if old?.mirror != desired.mirror {
+            } else if old?.mirror != desired.mirror || permanent {
                 guard let source = live.first(where: { $0.hardware == desired.mirror && !$0.asleep }),
                       d.id != source.id,
                       layout.placements.contains(where: { $0.hardware == source.hardware && $0.mirror == nil }) else {
@@ -250,7 +293,8 @@ struct QuartzDriver: DisplayDriver {
             }
         }
         submitted = true
-        try checked(CGCompleteDisplayConfiguration(config, .forAppOnly), "Apply temporary layout")
+        let option: CGConfigureOption = permanent ? .permanently : .forAppOnly
+        try checked(CGCompleteDisplayConfiguration(config, option), permanent ? "Save layout" : "Apply temporary layout")
     }
 }
 
@@ -301,17 +345,31 @@ final class DisplayTransaction {
         if let preview, now() >= preview.deadline { revert(reason: "Confirmation expired.") }
     }
 
+    func applyDirectly(_ desired: Layout, from before: Layout) throws {
+        guard preview == nil else { throw DisplayIssue("Finish the current preview first.") }
+        try driver.apply(desired, from: before, permanent: true)
+        do {
+            try verify(desired)
+            previous = before
+            try? onConfirmed?(desired)
+        } catch {
+            try? driver.restore(before)
+            throw error
+        }
+    }
+
     func confirm() {
         guard let preview else { return }
         guard now() < preview.deadline else { expire(); return }
         do {
             try verify(preview.desired)
+            try? driver.apply(preview.desired, from: preview.desired, permanent: true)
             previous = preview.before
             do {
                 try onConfirmed?(preview.desired)
-                finish("Layout confirmed for this app session.")
+                finish("Layout saved.")
             } catch {
-                finish("Layout confirmed. Saving keyboard recovery failed: \(error.localizedDescription)")
+                finish("Layout saved. Keyboard recovery could not be stored: \(error.localizedDescription)")
             }
         } catch { revert(reason: error.localizedDescription) }
     }

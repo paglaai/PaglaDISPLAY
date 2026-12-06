@@ -2,7 +2,7 @@ import Carbon
 import XCTest
 @testable import PaglaDISPLAY
 
-private let dell = Hardware(vendor: 0x10ac, model: 0xd054, serial: 1, uuid: "external")
+private let externalHardware = Hardware(vendor: 0x1e6d, model: 0x5b11, serial: 1, uuid: "external")
 private let internalHardware = Hardware(vendor: 0x610, model: 2, serial: 0, uuid: "internal")
 private let nativeMode = Mode(id: 1, width: 1600, height: 900, pixelsWide: 1600, pixelsHigh: 900, hz: 60)
 private let smallerMode = Mode(id: 2, width: 1280, height: 720, pixelsWide: 1280, pixelsHigh: 720, hz: 60)
@@ -10,23 +10,28 @@ private let smallerMode = Mode(id: 2, width: 1280, height: 720, pixelsWide: 1280
 @MainActor
 private final class MockDriver: DisplayDriver {
     var writes = 0
+    var lastPermanent: Bool?
     var reject = false
     var ignoreNextWrite = false
     var externalID: UInt32 = 10
     var externalPresent = true
-    var state = [Placement(hardware: dell, mode: nativeMode, origin: .zero, mirror: nil)]
+    var state = [Placement(hardware: externalHardware, mode: nativeMode, origin: .zero, mirror: nil)]
     func inventory() -> [Display] {
-        state.filter { externalPresent || $0.hardware != dell }.map { p in
-            Display(id: p.hardware == dell ? externalID : 1, hardware: p.hardware, name: "Fixture",
+        state.filter { externalPresent || $0.hardware != externalHardware }.map { p in
+            Display(id: p.hardware == externalHardware ? externalID : 1, hardware: p.hardware, name: "Fixture",
                     builtIn: p.hardware == internalHardware, active: p.mirror == nil, primary: p.origin == .zero && p.mirror == nil,
                     mirrored: state.contains(where: { $0.mirror != nil }),
-                    mirrorSource: p.mirror.map { $0 == dell ? externalID : 1 } ?? 0, origin: p.origin, mode: p.mode, modes: [nativeMode, smallerMode])
+                    mirrorSource: p.mirror.map { $0 == externalHardware ? externalID : 1 } ?? 0, origin: p.origin, mode: p.mode, modes: [nativeMode, smallerMode])
         }
     }
     func apply(_ layout: Layout, from snapshot: Layout) throws {
+        try apply(layout, from: snapshot, permanent: false)
+    }
+    func apply(_ layout: Layout, from snapshot: Layout, permanent: Bool) throws {
         guard !reject else { throw DisplayIssue("Mocked Quartz failure") }
-        guard try Layout(displays: inventory(), selected: dell) == snapshot else { throw DisplayIssue("Stale snapshot") }
+        guard try Layout(displays: inventory(), selected: snapshot.anchor) == snapshot else { throw DisplayIssue("Stale snapshot") }
         writes += 1
+        lastPermanent = permanent
         if ignoreNextWrite { ignoreNextWrite = false; return }
         state = layout.placements
     }
@@ -35,15 +40,16 @@ private final class MockDriver: DisplayDriver {
 final class ProfileTests: XCTestCase {
     @MainActor func testLoginReversesExistingMirrorAndCanRestoreIt() throws {
         let driver = MockDriver()
-        driver.state.append(PaglaDISPLAY.Placement(hardware: internalHardware, mode: nativeMode, origin: .zero, mirror: dell))
-        let before = try Layout(displays: driver.inventory(), selected: nil)
-        let desired = before.loginTarget
+        driver.state.append(PaglaDISPLAY.Placement(hardware: internalHardware, mode: nativeMode, origin: .zero, mirror: externalHardware))
+        let initialDisplays = driver.inventory()
+        let before = try Layout(displays: initialDisplays, selected: nil, protected: externalHardware)
+        let desired = try before.recommended(displays: initialDisplays, protected: externalHardware)
         XCTAssertEqual(desired.placements[0].mirror, internalHardware)
         XCTAssertNil(desired.placements[1].mirror)
         let tx = DisplayTransaction(driver: driver)
         try tx.begin(before: before, desired: desired)
         XCTAssertNotNil(tx.preview)
-        XCTAssertTrue(driver.inventory().contains { $0.isDell && !$0.active && $0.mirrorSource == 1 })
+        XCTAssertTrue(driver.inventory().contains { $0.hardware == externalHardware && !$0.active && $0.mirrorSource == 1 })
         tx.revert(reason: "Timeout")
         XCTAssertEqual(driver.state, before.placements)
         XCTAssertEqual(driver.writes, 2)
@@ -52,45 +58,89 @@ final class ProfileTests: XCTestCase {
     @MainActor func testLoginMovesExtendedPrimaryAndExistingManualProfilesStillWork() throws {
         let driver = MockDriver()
         driver.state.append(PaglaDISPLAY.Placement(hardware: internalHardware, mode: nativeMode, origin: CGPoint(x: 1600, y: 0), mirror: nil))
-        let before = try Layout(displays: driver.inventory(), selected: nil)
+        let initialDisplays = driver.inventory()
+        let before = try Layout(displays: initialDisplays, selected: nil, protected: externalHardware)
+        let desired = try before.recommended(displays: initialDisplays, protected: externalHardware)
         let tx = DisplayTransaction(driver: driver)
-        try tx.begin(before: before, desired: before.loginTarget)
+        try tx.begin(before: before, desired: desired)
         tx.confirm()
         XCTAssertEqual(tx.previous, before)
-        let mirrored = try Layout(displays: driver.inventory(), selected: nil)
-        XCTAssertTrue(mirrored.matches(mirrored.loginTarget))
+        let mirroredDisplays = driver.inventory()
+        let mirrored = try Layout(displays: mirroredDisplays, selected: nil, protected: externalHardware)
+        XCTAssertTrue(mirrored.matches(try mirrored.recommended(displays: mirroredDisplays, protected: externalHardware)))
         for action in [Action.mirror, .preferred, .restore] {
-            let (_, next) = try tx.plan(action, selected: nil, mode: nil)
+            let (_, next) = try tx.plan(action, selected: externalHardware, mode: nil)
             XCTAssertNil(next.placements[0].mirror)
             XCTAssertEqual(next.placements[0].origin, .zero)
         }
     }
 
-    @MainActor func testLoginUsesDellForAbsentOrNonparticipatingPanel() throws {
+    @MainActor func testLoginUsesProtectedExternalForAbsentOrNonparticipatingPanel() throws {
         let driver = MockDriver()
         let external = driver.inventory()
         let sleeping = Display(id: 1, hardware: internalHardware, name: "Built-in", builtIn: true,
                                active: false, primary: false, mirrored: false, mirrorSource: 0, origin: .zero,
                                mode: nil, modes: [], asleep: true)
         for displays in [external, external + [sleeping]] {
-            let before = try Layout(displays: displays, selected: nil)
-            XCTAssertTrue(before.loginTarget.matches(before))
-            XCTAssertEqual(before.loginTarget.placements.count, 1)
-            XCTAssertNil(before.loginTarget.placements[0].mirror)
+            let before = try Layout(displays: displays, selected: nil, protected: externalHardware)
+            let recommended = try before.recommended(displays: displays, protected: externalHardware)
+            XCTAssertTrue(recommended.matches(before))
+            XCTAssertEqual(recommended.placements.count, 1)
+            XCTAssertNil(recommended.placements[0].mirror)
+            XCTAssertEqual(before.anchor, externalHardware)
         }
         XCTAssertThrowsError(try Layout(displays: [sleeping], selected: nil))
+        XCTAssertThrowsError(try Layout(displays: [sleeping], selected: nil, protected: externalHardware))
     }
 
-    @MainActor func testLoginWaitsForStablePairAfterTransientDellOnlySample() async throws {
+    @MainActor func testLoginWaitsForStablePairAfterTransientExternalOnlySample() async throws {
         let driver = MockDriver()
         let solo = driver.inventory()
-        driver.state.append(PaglaDISPLAY.Placement(hardware: internalHardware, mode: nativeMode, origin: .zero, mirror: dell))
+        driver.state.append(PaglaDISPLAY.Placement(hardware: internalHardware, mode: nativeMode, origin: .zero, mirror: externalHardware))
         let pair = driver.inventory()
         var samples = [[], solo, pair, pair, pair]
         let stable = try await LoginLayout.stableSnapshot(read: { samples.removeFirst() }, pause: {})
         XCTAssertTrue(samples.isEmpty)
-        XCTAssertEqual(stable.loginTarget.placements[0].mirror, internalHardware)
+        let recommended = try stable.recommended(displays: pair, protected: externalHardware)
+        XCTAssertEqual(recommended.placements.first(where: { $0.hardware == externalHardware })?.mirror, internalHardware)
+        XCTAssertNil(recommended.placements.first(where: { $0.hardware == internalHardware })?.mirror)
         XCTAssertEqual(driver.writes, 0)
+    }
+
+    @MainActor func testLayoutInitAndRecommendedWithGenericProtectedHardware() throws {
+        let builtIn = Display(id: 1, hardware: internalHardware, name: "Built-in", builtIn: true,
+                              active: true, primary: true, mirrored: false, mirrorSource: 0, origin: .zero,
+                              mode: nativeMode, modes: [nativeMode])
+        let ext = Display(id: 20, hardware: externalHardware, name: "External Monitor", builtIn: false,
+                          active: true, primary: false, mirrored: false, mirrorSource: 0, origin: CGPoint(x: 1600, y: 0),
+                          mode: smallerMode, modes: [smallerMode])
+        let displays = [builtIn, ext]
+
+        // Protected display becomes fallback anchor when selected is nil; explicit selected still takes precedence.
+        let protectedAnchor = try Layout(displays: displays, selected: nil, protected: externalHardware)
+        XCTAssertEqual(protectedAnchor.anchor, externalHardware)
+        let explicitAnchor = try Layout(displays: displays, selected: internalHardware, protected: externalHardware)
+        XCTAssertEqual(explicitAnchor.anchor, internalHardware)
+
+        // Missing or asleep protected display throws on init and recommended.
+        let missing = Hardware(vendor: 0x9999, model: 0x8888, serial: 99, uuid: "missing")
+        XCTAssertThrowsError(try Layout(displays: displays, selected: nil, protected: missing))
+        var asleepExt = ext
+        asleepExt.asleep = true
+        XCTAssertThrowsError(try Layout(displays: [builtIn, asleepExt], selected: nil, protected: externalHardware))
+        XCTAssertThrowsError(try protectedAnchor.recommended(displays: displays, protected: missing))
+
+        // recommended(protected: nil) delegates to target(.preferred) around anchor (shifts relative origins).
+        let preferredRecommended = try protectedAnchor.recommended(displays: displays, protected: nil)
+        XCTAssertEqual(preferredRecommended.placements.first(where: { $0.hardware == externalHardware })?.origin, .zero)
+        XCTAssertNil(preferredRecommended.placements.first(where: { $0.hardware == externalHardware })?.mirror)
+        XCTAssertEqual(preferredRecommended.placements.first(where: { $0.hardware == internalHardware })?.origin, CGPoint(x: -1600, y: 0))
+
+        // recommended(protected: ext) keeps built-in primary and mirrors protected external onto built-in.
+        let safeRecommended = try protectedAnchor.recommended(displays: displays, protected: externalHardware)
+        XCTAssertEqual(safeRecommended.placements.first(where: { $0.hardware == internalHardware })?.origin, .zero)
+        XCTAssertNil(safeRecommended.placements.first(where: { $0.hardware == internalHardware })?.mirror)
+        XCTAssertEqual(safeRecommended.placements.first(where: { $0.hardware == externalHardware })?.mirror, internalHardware)
     }
 
     @MainActor func testOnlyLoginOpenEventCanTriggerPolicy() {
@@ -107,7 +157,7 @@ final class ProfileTests: XCTestCase {
         let store = ProfileStore(file: root.appending(path: "profile.json"))
         var profile = Profile()
         XCTAssertEqual(Set(profile.shortcuts.values).count, 4)
-        profile.selected = dell
+        profile.selected = externalHardware
         profile.mode = nativeMode
         try store.save(profile)
         XCTAssertEqual(try store.load(), profile)
@@ -122,14 +172,14 @@ final class ProfileTests: XCTestCase {
         XCTAssertThrowsError(try profile.validate())
     }
 
-    @MainActor func testMissingDellAndUnsupportedModeBlockAllWrites() throws {
+    @MainActor func testMissingExternalAndUnsupportedModeBlockAllWrites() throws {
         let driver = MockDriver()
         let tx = DisplayTransaction(driver: driver)
         let invalid = Mode(id: 8, width: 99, height: 99, pixelsWide: 99, pixelsHigh: 99, hz: 999)
-        XCTAssertThrowsError(try tx.plan(.preferred, selected: dell, mode: invalid))
-        XCTAssertThrowsError(try tx.plan(.mirror, selected: dell, mode: nil))
+        XCTAssertThrowsError(try tx.plan(.preferred, selected: externalHardware, mode: invalid))
+        XCTAssertThrowsError(try tx.plan(.mirror, selected: externalHardware, mode: nil))
         driver.externalPresent = false
-        XCTAssertThrowsError(try tx.plan(.preferred, selected: dell, mode: smallerMode))
+        XCTAssertThrowsError(try tx.plan(.preferred, selected: externalHardware, mode: smallerMode))
         XCTAssertEqual(driver.writes, 0)
     }
 
@@ -137,7 +187,7 @@ final class ProfileTests: XCTestCase {
         let driver = MockDriver()
         var time = ContinuousClock.now
         let tx = DisplayTransaction(driver: driver, now: { time })
-        let (before, next) = try tx.plan(.preferred, selected: dell, mode: smallerMode)
+        let (before, next) = try tx.plan(.preferred, selected: externalHardware, mode: smallerMode)
         try tx.begin(before: before, desired: next)
         XCTAssertNotNil(tx.preview)
         time = time.advanced(by: .seconds(16))
@@ -153,11 +203,11 @@ final class ProfileTests: XCTestCase {
         let builtIn = PaglaDISPLAY.Placement(hardware: internalHardware, mode: nativeMode, origin: CGPoint(x: 1600, y: 0), mirror: nil)
         driver.state.append(builtIn)
         let tx = DisplayTransaction(driver: driver)
-        let (before, next) = try tx.plan(.mirror, selected: dell, mode: nil)
+        let (before, next) = try tx.plan(.mirror, selected: externalHardware, mode: nil)
         try tx.begin(before: before, desired: next)
         tx.confirm()
         driver.externalID = 32
-        let (current, restore) = try tx.plan(.restore, selected: dell, mode: nil)
+        let (current, restore) = try tx.plan(.restore, selected: externalHardware, mode: nil)
         try tx.begin(before: current, desired: restore)
         tx.confirm()
         XCTAssertEqual(driver.state, before.placements)
@@ -166,19 +216,19 @@ final class ProfileTests: XCTestCase {
     @MainActor func testRejectedTransactionNeverStartsPreview() throws {
         let driver = MockDriver()
         let tx = DisplayTransaction(driver: driver)
-        let (before, next) = try tx.plan(.preferred, selected: dell, mode: smallerMode)
+        let (before, next) = try tx.plan(.preferred, selected: externalHardware, mode: smallerMode)
         driver.reject = true
         XCTAssertThrowsError(try tx.begin(before: before, desired: next))
         XCTAssertNil(tx.preview)
         XCTAssertEqual(driver.writes, 0)
     }
 
-    @MainActor func testDellRemovedDuringPreviewStopsRecoveryWrites() throws {
+    @MainActor func testExternalRemovedDuringPreviewStopsRecoveryWrites() throws {
         let driver = MockDriver()
         let tx = DisplayTransaction(driver: driver)
         var message = ""
         tx.onFinish = { message = $0 }
-        let (before, next) = try tx.plan(.preferred, selected: dell, mode: smallerMode)
+        let (before, next) = try tx.plan(.preferred, selected: externalHardware, mode: smallerMode)
         try tx.begin(before: before, desired: next)
         driver.externalPresent = false
         tx.revert(reason: "Cancelled.")
@@ -192,7 +242,7 @@ final class ProfileTests: XCTestCase {
         driver.ignoreNextWrite = true
         var message = ""
         tx.onFinish = { message = $0 }
-        let (before, next) = try tx.plan(.preferred, selected: dell, mode: smallerMode)
+        let (before, next) = try tx.plan(.preferred, selected: externalHardware, mode: smallerMode)
         try tx.begin(before: before, desired: next)
         XCTAssertNil(tx.preview)
         XCTAssertNil(tx.previous)
@@ -204,7 +254,7 @@ final class ProfileTests: XCTestCase {
         let driver = MockDriver()
         var time = ContinuousClock.now
         let tx = DisplayTransaction(driver: driver, now: { time })
-        let (before, next) = try tx.plan(.preferred, selected: dell, mode: smallerMode)
+        let (before, next) = try tx.plan(.preferred, selected: externalHardware, mode: smallerMode)
         try tx.begin(before: before, desired: next)
         time = time.advanced(by: .seconds(14))
         tx.expire()
@@ -213,5 +263,67 @@ final class ProfileTests: XCTestCase {
         tx.expire()
         XCTAssertEqual(driver.state, before.placements)
         XCTAssertNil(tx.preview)
+    }
+
+    @MainActor func testHeadlessMirrorPromotesAnyExternalFromExtendedBuiltInPrimary() throws {
+        let externalTV = Hardware(vendor: 0x4c2d, model: 0x1234, serial: 42, uuid: "external-tv")
+        let builtIn = Display(id: 1, hardware: internalHardware, name: "Built-in", builtIn: true,
+                              active: true, primary: true, mirrored: false, mirrorSource: 0, origin: .zero,
+                              mode: nativeMode, modes: [nativeMode])
+        let tv = Display(id: 20, hardware: externalTV, name: "External TV", builtIn: false,
+                         active: true, primary: false, mirrored: false, mirrorSource: 0, origin: CGPoint(x: 1600, y: 0),
+                         mode: smallerMode, modes: [smallerMode])
+        let desired = try XCTUnwrap(Layout.headlessMirror(displays: [builtIn, tv]))
+        XCTAssertEqual(desired.anchor, externalTV)
+        XCTAssertEqual(desired.placements.first(where: { $0.hardware == externalTV })?.origin, .zero)
+        XCTAssertNil(desired.placements.first(where: { $0.hardware == externalTV })?.mirror)
+        XCTAssertEqual(desired.placements.first(where: { $0.hardware == internalHardware })?.mirror, externalTV)
+    }
+
+    @MainActor func testHeadlessMirrorReversesExternalMirroringBuiltIn() throws {
+        let externalTV = Hardware(vendor: 0x4c2d, model: 0x1234, serial: 42, uuid: "external-tv")
+        let builtIn = Display(id: 1, hardware: internalHardware, name: "Built-in", builtIn: true,
+                              active: true, primary: true, mirrored: true, mirrorSource: 0, origin: .zero,
+                              mode: nativeMode, modes: [nativeMode])
+        let tv = Display(id: 20, hardware: externalTV, name: "External TV", builtIn: false,
+                         active: false, primary: false, mirrored: true, mirrorSource: 1, origin: .zero,
+                         mode: smallerMode, modes: [smallerMode])
+        let desired = try XCTUnwrap(Layout.headlessMirror(displays: [builtIn, tv]))
+        XCTAssertEqual(desired.anchor, externalTV)
+        XCTAssertNil(desired.placements.first(where: { $0.hardware == externalTV })?.mirror)
+        XCTAssertEqual(desired.placements.first(where: { $0.hardware == internalHardware })?.mirror, externalTV)
+    }
+
+    @MainActor func testHeadlessMirrorIsIdempotentAndSkipsSoloBuiltIn() throws {
+        let builtInSolo = Display(id: 1, hardware: internalHardware, name: "Built-in", builtIn: true,
+                                  active: true, primary: true, mirrored: false, mirrorSource: 0, origin: .zero,
+                                  mode: nativeMode, modes: [nativeMode])
+        XCTAssertNil(try Layout.headlessMirror(displays: [builtInSolo]))
+
+        let externalTV = Hardware(vendor: 0x4c2d, model: 0x1234, serial: 42, uuid: "external-tv")
+        let tvPrimary = Display(id: 20, hardware: externalTV, name: "External TV", builtIn: false,
+                                active: true, primary: true, mirrored: true, mirrorSource: 0, origin: .zero,
+                                mode: smallerMode, modes: [smallerMode])
+        let builtInFollower = Display(id: 1, hardware: internalHardware, name: "Built-in", builtIn: true,
+                                      active: false, primary: false, mirrored: true, mirrorSource: 20, origin: .zero,
+                                      mode: nativeMode, modes: [nativeMode])
+        XCTAssertNil(try Layout.headlessMirror(displays: [tvPrimary, builtInFollower]))
+    }
+
+    @MainActor func testApplyDirectlyCommitsPermanentlyAndPreservesPrevious() throws {
+        let driver = MockDriver()
+        driver.state = [
+            PaglaDISPLAY.Placement(hardware: internalHardware, mode: nativeMode, origin: .zero, mirror: nil),
+            PaglaDISPLAY.Placement(hardware: externalHardware, mode: smallerMode, origin: CGPoint(x: 1600, y: 0), mirror: nil)
+        ]
+        let displays = driver.inventory()
+        let before = try Layout(displays: displays, selected: nil)
+        let desired = try XCTUnwrap(Layout.headlessMirror(displays: displays))
+        let tx = DisplayTransaction(driver: driver)
+        try tx.applyDirectly(desired, from: before)
+        XCTAssertEqual(driver.lastPermanent, true)
+        XCTAssertEqual(tx.previous, before)
+        XCTAssertNil(tx.preview)
+        XCTAssertEqual(driver.state.first(where: { $0.hardware == internalHardware })?.mirror, externalHardware)
     }
 }

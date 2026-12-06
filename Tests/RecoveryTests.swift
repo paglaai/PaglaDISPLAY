@@ -12,7 +12,7 @@ final class RecoveryTests: XCTestCase {
 
     func testProtectedFollowerUsesSourceDesktopAndRejectsMissingOrAsleepMonitor() throws {
         let a = screen(1, primary: true, mirrored: true), b = screen(2, primary: false, mirror: 1, mirrored: true)
-        let layout = try Layout(displays: [a,b], selected: nil, protectDell: false)
+        let layout = try Layout(displays: [a,b], selected: nil)
         XCTAssertEqual(try RecoveryState.desktop(for: b.hardware, layout: layout, displays: [a,b]), a.hardware)
         XCTAssertThrowsError(try RecoveryState.desktop(for: b.hardware, layout: layout, displays: [a]))
         var asleep = b
@@ -22,15 +22,15 @@ final class RecoveryTests: XCTestCase {
 
     func testConfirmedRecoveryPersistsPerSetupAndSurvivesDifferentAnchor() throws {
         let a = screen(1, primary: true), b = screen(2, primary: false)
-        let solo = try Layout(displays: [a], selected: nil, protectDell: false)
-        let pair = try Layout(displays: [a,b], selected: nil, protectDell: false)
+        let solo = try Layout(displays: [a], selected: nil)
+        let pair = try Layout(displays: [a,b], selected: nil)
         var state = RecoveryState(protectedDisplay: b.hardware)
         state.remember(solo)
         state.remember(pair)
         let restored = try JSONDecoder().decode(RecoveryState.self, from: JSONEncoder().encode(state))
         XCTAssertEqual(restored.protectedDisplay, b.hardware)
         XCTAssertEqual(restored.confirmed.count, 2)
-        let reordered = try Layout(displays: [b,a], selected: b.hardware, protectDell: false)
+        let reordered = try Layout(displays: [b,a], selected: b.hardware)
         let preset = try XCTUnwrap(restored.saved(for: reordered))
         XCTAssertTrue(try preset.target(from: reordered, displays: [a,b]).matches(reordered))
         XCTAssertThrowsError(try preset.target(from: solo, displays: [a]))
@@ -38,18 +38,18 @@ final class RecoveryTests: XCTestCase {
 
     func testProtectedMonitorRecommendationWithAnotherScreen() throws {
         let extra = screen(3, primary: true)
-        let dell = Display(id: 11, hardware: Hardware(vendor: 0x10ac, model: 0xd054, serial: 1, uuid: nil),
-                           name: "Dell", builtIn: false, active: true, primary: false, mirrored: false,
-                           mirrorSource: 0, origin: CGPoint(x: 1920, y: 0), mode: native, modes: [native])
+        let ext = Display(id: 11, hardware: Hardware(vendor: 0x1e6d, model: 0x5b11, serial: 1, uuid: nil),
+                          name: "External Monitor", builtIn: false, active: true, primary: false, mirrored: false,
+                          mirrorSource: 0, origin: CGPoint(x: 1920, y: 0), mode: native, modes: [native])
         let panel = Display(id: 12, hardware: Hardware(vendor: 1, model: 2, serial: 0, uuid: nil),
                             name: "Built-in display", builtIn: true, active: true, primary: false, mirrored: false,
                             mirrorSource: 0, origin: CGPoint(x: 3840, y: 0), mode: native, modes: [native])
-        for displays in [[extra,dell], [panel,extra,dell]] {
-            let layout = try Layout(displays: displays, selected: nil, protectDell: true)
-            let next = try layout.recommended(displays: displays, protectDell: true)
-            let root = displays.count == 2 ? dell.hardware : panel.hardware
+        for displays in [[extra, ext], [panel, extra, ext]] {
+            let layout = try Layout(displays: displays, selected: nil, protected: ext.hardware)
+            let next = try layout.recommended(displays: displays, protected: ext.hardware)
+            let root = displays.count == 2 ? ext.hardware : panel.hardware
             XCTAssertEqual(next.placements.filter { $0.mirror == nil && $0.origin == .zero }.map(\.hardware), [root])
-            XCTAssertEqual(try RecoveryState.desktop(for: dell.hardware, layout: next, displays: displays), root)
+            XCTAssertEqual(try RecoveryState.desktop(for: ext.hardware, layout: next, displays: displays), root)
         }
     }
 
@@ -66,8 +66,8 @@ final class RecoveryTests: XCTestCase {
 
     func testMissingPresetIdentifiesMonitorBySavedName() throws {
         let a = screen(1, primary: true), b = screen(2, primary: false)
-        let pair = try Layout(displays: [a,b], selected: nil, protectDell: false)
-        let solo = try Layout(displays: [a], selected: nil, protectDell: false)
+        let pair = try Layout(displays: [a,b], selected: nil)
+        let solo = try Layout(displays: [a], selected: nil)
         var presets = PresetLibrary()
         try presets.add(name: "Office", layout: pair, displays: [a,b])
         XCTAssertThrowsError(try presets.items[0].target(from: solo, displays: [a])) {

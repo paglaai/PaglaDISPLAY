@@ -399,9 +399,9 @@ final class SharedProfilesAndBlindStateTests: XCTestCase {
         XCTAssertEqual(rescuedMirrored.awakeExternalCount, 1)
 
         // Layout.hasExternalPlacement
-        let builtInOnlyLayout = try Layout(displays: [builtInAwake], selected: nil, protectDell: false)
+        let builtInOnlyLayout = try Layout(displays: [builtInAwake], selected: nil)
         XCTAssertFalse(builtInOnlyLayout.hasExternalPlacement(in: [builtInAwake]))
-        let dualLayout = try Layout(displays: [builtInAwake, extAwake], selected: nil, protectDell: false)
+        let dualLayout = try Layout(displays: [builtInAwake, extAwake], selected: nil)
         XCTAssertTrue(dualLayout.hasExternalPlacement(in: [builtInAwake, extAwake]))
     }
 }

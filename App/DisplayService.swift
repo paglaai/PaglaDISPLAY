@@ -51,18 +51,97 @@ struct Display: Identifiable, Equatable {
     let mode: Mode?
     let modes: [Mode]
     var asleep = false
-    var isDell: Bool { !builtIn && hardware.vendor == 0x10ac && hardware.model == 0xd054 }
+}
+
+struct BlindStateBaseline: Equatable, Sendable {
+    let isBlind: Bool
+    let builtInMarkedUnusable: Bool
+    let hasBuiltInDisplay: Bool
+    let builtInAwake: Bool
+    let awakeExternalCount: Int
+    let totalOnlineCount: Int
+    let reason: String
 }
 
 extension Array where Element == Display {
     var activeDisplays: [Display] { filter(\.active) }
+    var awakeExternalDisplays: [Display] { filter { !$0.builtIn && !$0.asleep } }
+    var hasAwakeExternalDisplay: Bool { !awakeExternalDisplays.isEmpty }
     var externalOnly: Bool {
         !activeDisplays.isEmpty && activeDisplays.allSatisfy { !$0.builtIn }
+    }
+
+    func blindStateBaseline(builtInMarkedUnusable: Bool = false) -> BlindStateBaseline {
+        let builtIn = first(where: \.builtIn)
+        let builtInAwake = builtIn.map { !$0.asleep && ($0.active || $0.mirrored) } ?? false
+        let awakeExternalCount = awakeExternalDisplays.count
+        let isBlind: Bool
+        let reason: String
+        if awakeExternalCount > 0 {
+            isBlind = false
+            reason = "\(awakeExternalCount) awake external display(s) connected."
+        } else if builtInMarkedUnusable {
+            isBlind = true
+            reason = "Built-in display is marked unusable and no awake external display is connected."
+        } else if !builtInAwake {
+            isBlind = true
+            reason = isEmpty
+                ? "No online displays detected."
+                : "Built-in display is asleep or inactive and no awake external display is connected."
+        } else {
+            isBlind = false
+            reason = "Built-in display is awake."
+        }
+        return BlindStateBaseline(
+            isBlind: isBlind,
+            builtInMarkedUnusable: builtInMarkedUnusable,
+            hasBuiltInDisplay: builtIn != nil,
+            builtInAwake: builtInAwake,
+            awakeExternalCount: awakeExternalCount,
+            totalOnlineCount: count,
+            reason: reason
+        )
+    }
+
+    func isBlindState(builtInMarkedUnusable: Bool = false) -> Bool {
+        blindStateBaseline(builtInMarkedUnusable: builtInMarkedUnusable).isBlind
     }
 }
 
 @MainActor
 enum DisplayService {
+    static let builtInUnusableKey = "builtInDisplayMarkedUnusable"
+
+    static var builtInMarkedUnusable: Bool {
+        get { UserDefaults.standard.bool(forKey: builtInUnusableKey) }
+        set { UserDefaults.standard.set(newValue, forKey: builtInUnusableKey) }
+    }
+
+    static func blindState(
+        displays: [Display],
+        builtInMarkedUnusable: Bool = DisplayService.builtInMarkedUnusable
+    ) -> BlindStateBaseline {
+        displays.blindStateBaseline(builtInMarkedUnusable: builtInMarkedUnusable)
+    }
+
+    static func currentBlindState(
+        builtInMarkedUnusable: Bool = DisplayService.builtInMarkedUnusable
+    ) -> BlindStateBaseline {
+        do {
+            return try inventory().blindStateBaseline(builtInMarkedUnusable: builtInMarkedUnusable)
+        } catch {
+            return BlindStateBaseline(
+                isBlind: true,
+                builtInMarkedUnusable: builtInMarkedUnusable,
+                hasBuiltInDisplay: false,
+                builtInAwake: false,
+                awakeExternalCount: 0,
+                totalOnlineCount: 0,
+                reason: error.localizedDescription
+            )
+        }
+    }
+
     static func modes(for id: CGDirectDisplayID) -> [CGDisplayMode] {
         let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
         return (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []).filter { $0.isUsableForDesktopGUI() }
@@ -100,8 +179,4 @@ extension NSScreen {
     var displayID: CGDirectDisplayID? {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
-}
-
-enum HostPolicy {
-    static let protectDell = false
 }

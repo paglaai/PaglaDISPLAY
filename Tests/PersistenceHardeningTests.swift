@@ -20,7 +20,7 @@ final class PersistenceHardeningTests: XCTestCase {
             mode: mode,
             modes: [mode]
         )
-        return try Layout(displays: [display], selected: nil, protectDell: false)
+        return try Layout(displays: [display], selected: nil)
     }
 
     func testPresetLibraryRejectsSymlinksOnReadAndWrite() throws {
