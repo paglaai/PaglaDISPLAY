@@ -5,21 +5,24 @@ import SwiftUI
 // Native mapping of PaglaDESIGN v2.2.1. One rem corresponds to 16 points.
 enum PaglaDesign {
     static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.1"
     }
-    static let title = Font.custom("PaglaSans-Light", size: 36, relativeTo: .largeTitle)
-    static let wordmark = Font.custom("PaglaSans-Light", size: 22, relativeTo: .title2)
-    static let heading = Font.custom("PaglaSans-SemiBold", size: 16, relativeTo: .headline)
-    static let body = Font.custom("PaglaSans-Regular", size: 16, relativeTo: .body)
-    static let small = Font.custom("PaglaSans-Regular", size: 14, relativeTo: .callout)
-    static let caption = Font.custom("PaglaSans-Regular", size: 12, relativeTo: .caption)
+    static let title = Font.custom("PaglaSans-Light", size: 28, relativeTo: .title)
+    static let wordmark = Font.custom("PaglaSans-Light", size: 20, relativeTo: .title3)
+    static let heading = Font.custom("PaglaSans-SemiBold", size: 15, relativeTo: .headline)
+    static let body = Font.custom("PaglaSans-Regular", size: 14, relativeTo: .body)
+    static let small = Font.custom("PaglaSans-Regular", size: 12, relativeTo: .callout)
+    static let caption = Font.custom("PaglaSans-Regular", size: 11, relativeTo: .caption)
     static let ink = adaptive(0x0A0A0B, 0xF5F5F3)
     static let paper = adaptive(0xFFFFFF, 0x0A0A0B)
     static let surface = adaptive(0xF5F5F3, 0x17171A)
     static let border = adaptive(0xE8E8E6, 0x2A2A2E)
     static let muted = adaptive(0x6B707E, 0x9AA0AE)
     static let accent = Color(nsColor: rgb(0x6B7EFF))
+    static let success = Color(nsColor: rgb(0x3E9B6E))
     static let warning = Color(nsColor: rgb(0xE0A23C))
+    static let error = Color(nsColor: rgb(0xC94A4A))
+    static let info = Color(nsColor: rgb(0x4A90C9))
 
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -91,5 +94,20 @@ struct DesignWarning: View {
         } icon: {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(PaglaDesign.warning)
         }
+    }
+}
+
+struct DesignStatusBadge: View {
+    let text: String
+    let color: Color
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(text).font(PaglaDesign.caption).foregroundStyle(PaglaDesign.ink)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(PaglaDesign.paper, in: Capsule())
+        .overlay { Capsule().strokeBorder(PaglaDesign.border) }
     }
 }

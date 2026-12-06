@@ -3,10 +3,12 @@ build/
 DerivedData/
 *.xcuserstate
 xcuserdata/
-dist/*
-!dist/PaglaDISPLAY-0.4.dmg
-!dist/PaglaDISPLAY-0.4/
+dist/
+*-diagnostics.txt
+*.diagnostics.txt
+*.diagnostics.json
 /AGENTS.md
 /Agent.md
 /FORENSICS.md
 /TASKS.md
+/docs/security-audit/
