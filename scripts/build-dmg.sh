@@ -66,26 +66,13 @@ mkdir -p "$STAGING_DIR" "$DIST_DIR"
 ditto "$BUILT_APP" "$STAGED_APP"
 xattr -cr "$STAGED_APP" 2>/dev/null || true
 
-DEVELOPER_ID_APPLICATION="${DEVELOPER_ID_APPLICATION:-}"
-if [[ -n "$DEVELOPER_ID_APPLICATION" ]]; then
-    echo "Signing app with Developer ID: $DEVELOPER_ID_APPLICATION"
-    codesign \
-        --force \
-        --deep \
-        --options runtime \
-        --timestamp \
-        --entitlements "$ENTITLEMENTS" \
-        --sign "$DEVELOPER_ID_APPLICATION" \
-        "$STAGED_APP"
-else
-    echo "Signing app with ad-hoc signature"
-    codesign \
-        --force \
-        --deep \
-        --entitlements "$ENTITLEMENTS" \
-        --sign - \
-        "$STAGED_APP"
-fi
+echo "Signing app with ad-hoc signature..."
+codesign \
+    --force \
+    --deep \
+    --entitlements "$ENTITLEMENTS" \
+    --sign - \
+    "$STAGED_APP"
 
 echo "Verifying app signature..."
 codesign --verify --deep --strict --verbose=2 "$STAGED_APP"
@@ -103,32 +90,6 @@ hdiutil create \
 
 echo "Verifying disk image..."
 hdiutil verify "$DMG_PATH"
-
-if [[ -n "$DEVELOPER_ID_APPLICATION" ]]; then
-    if [[ -n "${APPLE_NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
-        echo "Signing DMG and submitting for notarization (keychain profile)..."
-        codesign --force --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$DMG_PATH"
-        codesign --verify --strict --verbose=2 "$DMG_PATH"
-        xcrun notarytool submit "$DMG_PATH" \
-            --keychain-profile "$APPLE_NOTARY_KEYCHAIN_PROFILE" \
-            --wait
-        xcrun stapler staple "$DMG_PATH"
-    elif [[ -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER_ID:-}" && -n "${APPLE_API_KEY_PATH:-}" ]]; then
-        echo "Signing DMG and submitting for notarization (App Store Connect API key)..."
-        codesign --force --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$DMG_PATH"
-        codesign --verify --strict --verbose=2 "$DMG_PATH"
-        xcrun notarytool submit "$DMG_PATH" \
-            --key "$APPLE_API_KEY_PATH" \
-            --key-id "$APPLE_API_KEY_ID" \
-            --issuer "$APPLE_API_ISSUER_ID" \
-            --wait
-        xcrun stapler staple "$DMG_PATH"
-    else
-        echo "Signing DMG with Developer ID (skipping notarization; notary credentials not set)..."
-        codesign --force --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$DMG_PATH"
-        codesign --verify --strict --verbose=2 "$DMG_PATH"
-    fi
-fi
 
 (
     cd "$DIST_DIR"

@@ -34,7 +34,7 @@ Display changes run as temporary previews with a 15-second confirmation window. 
 
 ## Get started
 
-Download the latest Universal (`arm64` + `x86_64`) disk image (`PaglaDISPLAY-0.4.1.dmg`) and `.sha256` checksum from [Releases](https://github.com/paglaai/PaglaDISPLAY/releases), verify the checksum if desired, open the disk image, and drag PaglaDISPLAY to **Applications**.
+Download the latest Universal (`arm64` + `x86_64`) disk image (`PaglaDISPLAY-0.4.1.dmg`) and `.sha256` checksum from [Releases](https://github.com/paglaai/PaglaDISPLAY/releases), verify the checksum if desired, open the disk image, and drag PaglaDISPLAY to **Applications**. The app is ad-hoc signed. If macOS blocks its first launch, open **System Settings → Privacy & Security** and choose **Open Anyway** for PaglaDISPLAY, or inspect the source and build it locally.
 
 1. Open **PaglaDISPLAY** from the menu bar and choose **Settings…**.
 2. Review **Overview** to confirm connected displays and blind-state status.
@@ -53,7 +53,7 @@ To build and run the automated unit test suite from the terminal:
 xcodebuild -project PaglaDISPLAY.xcodeproj -scheme PaglaDISPLAY -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO build test
 ```
 
-The project has no third-party dependencies. Release builds enable Hardened Runtime (with minimal AppleEvents entitlement in `App/PaglaDISPLAY.entitlements`) and support Apple Silicon and Intel Macs. To build a Universal Release disk image locally (ad-hoc signed by default, or Developer ID signed and notarized when signing credentials are provided), run:
+The project has no third-party dependencies. Release builds enable Hardened Runtime (with minimal AppleEvents entitlement in `App/PaglaDISPLAY.entitlements`) and support Apple Silicon and Intel Macs. To build a Universal Release disk image locally with an ad-hoc signature, run:
 
 ```sh
 ./scripts/build-dmg.sh
