@@ -72,7 +72,7 @@ struct DisplayStatusWidget: View {
             } else if controls.recovery.protectedDisplay != nil {
                 DesignWarning(text: "Protected display unavailable")
             }
-            Picker("Protect a working display", selection: Binding(get: { controls.recovery.protectedDisplay }, set: controls.protect)) {
+            Picker("Protect a working display", selection: Binding(get: { controls.recovery.protectedDisplay }, set: { controls.protect($0) })) {
                 Text("Use primary for confirmation").tag(Hardware?.none)
                 ForEach(model.displays.filter { !$0.asleep && ($0.active || $0.mirrored) }) { display in
                     Text(display.name).tag(Optional(display.hardware))
