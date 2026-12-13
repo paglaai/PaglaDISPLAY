@@ -1,5 +1,7 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/paglaai/PaglaDISPLAY/main/App/Assets.xcassets/AppIcon.appiconset/icon-512.png" alt="PaglaDISPLAY icon" width="144">
+  <a href="https://github.com/paglaai/PaglaDISPLAY">
+    <img src="./brand/pagladisplay-wordmark.svg" alt="PaglaDISPLAY Wordmark" width="460">
+  </a>
 </p>
 
 <h1 align="center">PaglaDISPLAY</h1>
@@ -7,6 +9,7 @@
 <p align="center"><strong>A calm, local-first control room for the displays connected to your Mac.</strong></p>
 
 <p align="center">
+  <a href="https://github.com/paglaai/PaglaDISPLAY/actions/workflows/ci.yml"><img src="https://github.com/paglaai/PaglaDISPLAY/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
   <a href="https://github.com/paglaai/PaglaDISPLAY/releases"><img src="https://img.shields.io/badge/macOS-14%2B-0A0A0B?style=flat-square" alt="macOS 14 and later"></a>
   <a href="https://github.com/paglaai/PaglaDISPLAY/releases"><img src="https://img.shields.io/badge/version-0.4.1-6B7EFF?style=flat-square" alt="Version 0.4.1"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-0A0A0B?style=flat-square" alt="MIT license"></a>
@@ -16,6 +19,23 @@
 ---
 
 PaglaDISPLAY is a native SwiftUI and AppKit menu bar utility for inspecting connected displays, managing workspace layouts, and previewing display changes safely with timed confirmation. Built with public macOS frameworks, it runs local-first with zero third-party runtime dependencies.
+
+## Architecture
+
+```
+MenuBarExtra / Settings / AppIntents / Global Shortcut (⌃⌥⌘4)
+                              │
+                              ▼
+             Controls (Transaction & Integration Coordinator)
+        ┌─────────────────────┼─────────────────────┐
+        ▼                     ▼                     ▼
+  DisplayService      WorkspaceManager      AirPlay & VNC Service
+  (CoreGraphics)        (AXUIElement)      (Targets · Port 5900)
+        │                     │                     │
+        ▼                     ▼                     ▼
+ DisplayTransaction    Window Rescue &      SharedProfiles Store
+ (15s Timed Rollback)  Layout Tiling        (/Users/Shared · O_NOFOLLOW)
+```
 
 ## Features
 
@@ -76,3 +96,31 @@ The interface implements [PaglaDESIGN v2.2.1](https://github.com/paglaai/PaglaDE
 - See [CONTRIBUTING.md](./CONTRIBUTING.md) for pull request guidelines and verification rules.
 - See [SECURITY.md](./SECURITY.md) for trust boundaries and private vulnerability reporting.
 - Never attach local diagnostic exports (`*-diagnostics.txt`), account names, serial numbers, or private IP addresses to issues or pull requests.
+
+## Ecosystem Directory
+
+| Repository | Role | Surface Link |
+| :--- | :--- | :--- |
+| **[PaglaDISPLAY](https://github.com/paglaai/PaglaDISPLAY)** | Native macOS Display & Layout Control Room | [Releases](https://github.com/paglaai/PaglaDISPLAY/releases) |
+| **[PaglaSPACE](https://github.com/paglaai/PaglaSPACE)** | Sovereign Web Gateway & Showcase | [www.paglaai.space](https://www.paglaai.space) |
+| **[PaglaDESIGN](https://github.com/paglaai/PaglaDESIGN)** | Canonical Design Authority & FastMCP | [paglaai.github.io/pagladesign](https://paglaai.github.io/pagladesign) |
+| **[PaglaMLX](https://github.com/paglaai/PaglaMLX)** | Apple Silicon Local MLX Inference | [paglaai.space/products/paglamlx.html](https://www.paglaai.space/products/paglamlx.html) |
+| **[PaglaHUB](https://github.com/paglaai/PaglaHUB)** | Local-First Filesystem & Knowledge Workstation | [PaglaHUB](https://github.com/paglaai/PaglaHUB) |
+| **[PaglaGPT](https://github.com/paglaai/PaglaGPT)** | Sovereign AI Architect & Reasoner | [paglaai.space/products/paglagpt.html](https://www.paglaai.space/products/paglagpt.html) |
+| **[PaglaROUTER](https://github.com/paglaai/PaglaROUTER)** | Fail-Closed LLM Load Balancer & Proxy | [paglaai.space/products/](https://www.paglaai.space/products/) |
+| **[PaglaDOC](https://github.com/paglaai/PaglaDOC)** | Fern Documentation & OpenAPI Engine | [paglaai.docs.buildwithfern.com](https://paglaai.docs.buildwithfern.com) |
+| **[PaglaEXTENSION](https://github.com/paglaai/PaglaEXTENSION)** | Ambient Browser Companion & Sidecar | [paglaai.space/products/](https://www.paglaai.space/products/) |
+| **[B3K4R](https://github.com/paglaai/B3K4R)** | Autonomous Agent & Workflow Daemon | [paglaai.space/products/](https://www.paglaai.space/products/) |
+
+## Communications & Inquiries
+
+PaglaAI enforces strictly segmented, dedicated communication channels for operational integrity and privacy:
+
+| Channel | Dedicated Address | Scope & Handling |
+| :--- | :--- | :--- |
+| **Technical & Product** | `info@paglaai.space` | General developer inquiries, runtime integration, and feedback. |
+| **Legal & Compliance** | `legal@paglaai.space` | Licensing, terms of service, IP governance, and compliance. |
+| **Security & Disclosure** | `security@paglaai.space` | Vulnerability disclosures, cryptographic review, and audit findings. |
+| **Systems & Operations** | `ops@paglaai.space` | Edge infrastructure, routing availability, and deployment health. |
+| **Parent Entity (AYNAGHOR)** | `PaglaAI@aynaghor.space` | Organizational leadership, ecosystem charter, and core directives. |
+| **Executive Office** | `SecondSON@aynaghor.space` | Strategic architecture, sovereign identity, and high-altitude review. |
