@@ -24,26 +24,49 @@ extension Controls {
     }
 
     func prepareLoginLayout() {
-        guard UserDefaults.standard.bool(forKey: LoginLayout.preferenceKey), loginTask == nil else { return }
-        loginTask = Task {
-            do {
-                let before = try await LoginLayout.stableSnapshot(read: {
+        prepareLoginLayout(
+            stableSnapshot: {
+                try await LoginLayout.stableSnapshot(read: {
                     guard LoginLayout.foregroundSession else {
                         throw DisplayIssue("Waiting for the foreground login session.")
                     }
                     return try DisplayService.inventory()
                 })
-                guard !busy, LoginLayout.foregroundSession,
-                      UserDefaults.standard.bool(forKey: LoginLayout.preferenceKey) else { return }
-                if let presetReadError { throw DisplayIssue("Login default unavailable. \(presetReadError)") }
-                let sharedProfile = try? sharedProfileStore.load(username: NSUserName())
-                let sharedPreset = sharedProfile?.presetName.flatMap { name in
-                    presets.items.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+            },
+            inventory: DisplayService.inventory
+        )
+    }
+
+    func prepareLoginLayout(
+        stableSnapshot: @escaping @MainActor () async throws -> Layout,
+        inventory: @escaping @MainActor () throws -> [Display]
+    ) {
+        guard UserDefaults.standard.bool(forKey: LoginLayout.preferenceKey), loginTask == nil else { return }
+        let taskID = UUID()
+        loginTaskID = taskID
+        loginTask = Task { [weak self] in
+            defer {
+                if let self, self.loginTaskID == taskID {
+                    self.loginTask = nil
+                    self.loginTaskID = nil
                 }
-                let preset = presets.preferred(for: before) ?? sharedPreset
-                let live = try DisplayService.inventory()
-                guard !DisplayService.blindState(displays: live, builtInMarkedUnusable: builtInMarkedUnusable).isBlind else {
-                    monitor.record("Login layout preview skipped in blind display state.")
+            }
+            do {
+                let before = try await stableSnapshot()
+                guard let self,
+                      !Task.isCancelled,
+                      !self.busy,
+                      LoginLayout.foregroundSession,
+                      UserDefaults.standard.bool(forKey: LoginLayout.preferenceKey) else { return }
+                if let presetReadError = self.presetReadError { throw DisplayIssue("Login default unavailable. \(presetReadError)") }
+                let sharedProfile = try? self.sharedProfileStore.load(username: NSUserName())
+                let sharedPreset = sharedProfile?.presetName.flatMap { name in
+                    self.presets.items.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                }
+                let preset = self.presets.preferred(for: before) ?? sharedPreset
+                let live = try inventory()
+                guard !DisplayService.blindState(displays: live, builtInMarkedUnusable: self.builtInMarkedUnusable).isBlind else {
+                    self.monitor.record("Login layout preview skipped in blind display state.")
                     return
                 }
                 let desired: Layout
@@ -54,21 +77,23 @@ extension Controls {
                           let targetDisplay = live.first(where: { $0.hardware == preferredDisplay && !$0.asleep && ($0.active || $0.mirrored) }) {
                     let anchored = try Layout(displays: live, selected: targetDisplay.hardware)
                     desired = try anchored.target(.preferred, displays: live, mode: sharedProfile.preferredMode, previous: nil)
-                } else if headlessSafeMode, let safe = try Layout.headlessMirror(displays: live) {
+                } else if self.headlessSafeMode, let safe = try Layout.headlessMirror(displays: live) {
                     desired = safe
                 } else {
                     desired = try before.recommended(displays: live)
                 }
-                let name = preset?.name ?? (headlessSafeMode ? "Headless safe mode" : "Detected desktop")
+                let name = preset?.name ?? (self.headlessSafeMode ? "Headless safe mode" : "Detected desktop")
                 if desired.matches(before) {
-                    monitor.record("Login layout already active: \(name).")
+                    self.monitor.record("Login layout already active: \(name).")
                     return
                 }
                 NSApp.activate()
-                try beginPreview(before, desired, title: name)
+                try self.beginPreview(before, desired, title: name)
             } catch is CancellationError {
                 return
-            } catch { monitor.report(error.localizedDescription) }
+            } catch {
+                self?.monitor.report(error.localizedDescription)
+            }
         }
     }
 
@@ -189,9 +214,25 @@ extension Controls {
         }
     }
 
+    func requestIntentPreview(_ desired: Layout, from before: Layout, title: String) throws {
+        guard !busy else {
+            panel?.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            throw DisplayIssue("Finish the current preview first.")
+        }
+        cancelLoginTask()
+        busy = true
+        defer { if transaction.preview == nil { busy = false } }
+        NSApp.activate()
+        try beginPreview(before, desired, title: title)
+        guard transaction.preview != nil else {
+            throw DisplayIssue(monitor.message ?? "Could not start layout preview.")
+        }
+    }
+
     private func review(_ title: String, plan: () throws -> (Layout, Layout)) {
         guard !busy else { panel?.makeKeyAndOrderFront(nil); return }
-        loginTask?.cancel()
+        cancelLoginTask()
         busy = true
         defer { if transaction.preview == nil { busy = false } }
         do {

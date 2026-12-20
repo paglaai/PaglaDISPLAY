@@ -139,4 +139,47 @@ final class PersistenceHardeningTests: XCTestCase {
         XCTAssertFalse(box.didReturn)
         XCTAssertNotNil(box.thrownError)
     }
+
+    func testSafeFileIOAndLocalFileRejectIntermediateSymlinksAndWritableDirectories() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "pagla-ancestor-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let realDir = base.appending(path: "real", directoryHint: .isDirectory)
+        let nestedDir = realDir.appending(path: "nested", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+
+        let realFileURL = nestedDir.appending(path: "recovery.json")
+        let realFile = LocalFile<RecoveryState>(url: realFileURL)
+        try realFile.write(RecoveryState())
+        XCTAssertNotNil(try realFile.read())
+
+        // Missing file under a safe non-existent subdirectory returns nil cleanly.
+        let missingUnderNewDir = LocalFile<RecoveryState>(url: base.appending(path: "uncreated/recovery.json"))
+        XCTAssertNil(try missingUnderNewDir.read())
+
+        // Intermediate symlink ancestor rejected on both read (existing or missing) and write.
+        let symAncestor = base.appending(path: "sym-ancestor", directoryHint: .isDirectory)
+        try FileManager.default.createSymbolicLink(at: symAncestor, withDestinationURL: realDir)
+        let viaSymExisting = LocalFile<RecoveryState>(url: symAncestor.appending(path: "nested/recovery.json"))
+        let viaSymMissing = LocalFile<RecoveryState>(url: symAncestor.appending(path: "nested/missing.json"))
+        XCTAssertThrowsError(try viaSymExisting.read())
+        XCTAssertThrowsError(try viaSymMissing.read())
+        XCTAssertThrowsError(try viaSymExisting.write(RecoveryState()))
+
+        // Group-writable (0o775) parent directory rejected on read and write.
+        let writableDir = base.appending(path: "writable-dir", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: writableDir, withIntermediateDirectories: true)
+        let fileInWritableDir = LocalFile<RecoveryState>(url: writableDir.appending(path: "recovery.json"))
+        try fileInWritableDir.write(RecoveryState())
+        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o775)], ofItemAtPath: writableDir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: writableDir.path) }
+        XCTAssertThrowsError(try fileInWritableDir.read())
+        XCTAssertThrowsError(try fileInWritableDir.write(RecoveryState()))
+
+        // Group-writable (0o664) file in a safe directory rejected on read and write.
+        let groupWritableFile = LocalFile<RecoveryState>(url: nestedDir.appending(path: "group-writable.json"))
+        try groupWritableFile.write(RecoveryState())
+        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o664)], ofItemAtPath: groupWritableFile.url.path)
+        XCTAssertThrowsError(try groupWritableFile.read())
+        XCTAssertThrowsError(try groupWritableFile.write(RecoveryState()))
+    }
 }

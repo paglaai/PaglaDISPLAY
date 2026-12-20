@@ -365,4 +365,117 @@ final class ProfileTests: XCTestCase {
         XCTAssertTrue(message.contains("could not be saved permanently"))
         XCTAssertTrue(message.contains("Mocked Quartz failure"))
     }
+
+    @MainActor func testDisplayIntentsStartPreviewConfirmationInsteadOfApplyDirectly() throws {
+        XCTAssertTrue(MirrorToExternalIntent.openAppWhenRun)
+        XCTAssertTrue(MakeExternalPrimaryIntent.openAppWhenRun)
+
+        let driver = MockDriver()
+        driver.state = [
+            PaglaDISPLAY.Placement(hardware: internalHardware, mode: nativeMode, origin: .zero, mirror: nil),
+            PaglaDISPLAY.Placement(hardware: externalHardware, mode: smallerMode, origin: CGPoint(x: 1600, y: 0), mirror: nil)
+        ]
+        let tx = DisplayTransaction(driver: driver)
+        let controls = Controls(monitor: Monitor(read: { driver.inventory() }), transaction: tx)
+
+        // Without active Controls, intents must refuse rather than silently applyDirectly.
+        XCTAssertThrowsError(try MirrorToExternalIntent.perform(controls: nil, inventory: { driver.inventory() }))
+        XCTAssertThrowsError(try MakeExternalPrimaryIntent.perform(controls: nil, inventory: { driver.inventory() }))
+        XCTAssertEqual(driver.writes, 0)
+
+        // MirrorToExternalIntent starts a temporary preview (permanent == false) instead of applyDirectly.
+        let mirrorDialog = try MirrorToExternalIntent.perform(
+            controls: controls,
+            inventory: { driver.inventory() },
+            startPreview: { _, desired, before, _ in
+                try tx.begin(before: before, desired: desired)
+            }
+        )
+        XCTAssertEqual(driver.writes, 1)
+        XCTAssertEqual(driver.lastPermanent, false)
+        XCTAssertNotNil(tx.preview)
+        XCTAssertTrue(String(describing: mirrorDialog).contains("15-second preview"))
+        tx.revert(reason: "Test cleanup")
+        XCTAssertEqual(driver.writes, 2)
+
+        // MakeExternalPrimaryIntent starts a temporary preview (permanent == false) instead of applyDirectly.
+        let primaryDialog = try MakeExternalPrimaryIntent.perform(
+            controls: controls,
+            inventory: { driver.inventory() },
+            startPreview: { _, desired, before, _ in
+                try tx.begin(before: before, desired: desired)
+            }
+        )
+        XCTAssertEqual(driver.writes, 3)
+        XCTAssertEqual(driver.lastPermanent, false)
+        XCTAssertNotNil(tx.preview)
+        XCTAssertTrue(String(describing: primaryDialog).contains("15-second preview"))
+        tx.confirm()
+        XCTAssertEqual(driver.writes, 4)
+        XCTAssertEqual(driver.lastPermanent, true)
+
+        // requestIntentPreview must reject when a preview is already busy.
+        controls.busy = true
+        let currentDisplays = driver.inventory()
+        let before = try Layout(displays: currentDisplays, selected: nil)
+        XCTAssertThrowsError(try controls.requestIntentPreview(before, from: before, title: "Busy test"))
+    }
+
+    @MainActor func testPrepareLoginLayoutClearsLoginTaskAfterCompletionAndCancellation() async throws {
+        let key = LoginLayout.preferenceKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        UserDefaults.standard.set(true, forKey: key)
+
+        let controls = Controls(monitor: Monitor(read: { [] }))
+        var runs = 0
+
+        // 1. Failing/completing login task clears loginTask so subsequent calls are not blocked.
+        controls.prepareLoginLayout(
+            stableSnapshot: {
+                runs += 1
+                throw DisplayIssue("Transient failure")
+            },
+            inventory: { [] }
+        )
+        let firstTask = try XCTUnwrap(controls.loginTask)
+        await firstTask.value
+        XCTAssertNil(controls.loginTask)
+        XCTAssertNil(controls.loginTaskID)
+        XCTAssertEqual(runs, 1)
+
+        // 2. Cancelled login task clears loginTask and allows restarting.
+        controls.prepareLoginLayout(
+            stableSnapshot: {
+                runs += 1
+                try await Task.sleep(for: .seconds(30))
+                throw CancellationError()
+            },
+            inventory: { [] }
+        )
+        let secondTask = try XCTUnwrap(controls.loginTask)
+        controls.cancelLoginTask()
+        XCTAssertNil(controls.loginTask)
+        XCTAssertNil(controls.loginTaskID)
+        await secondTask.value
+
+        // 3. Subsequent prepareLoginLayout starts cleanly.
+        controls.prepareLoginLayout(
+            stableSnapshot: {
+                runs += 1
+                throw CancellationError()
+            },
+            inventory: { [] }
+        )
+        let thirdTask = try XCTUnwrap(controls.loginTask)
+        await thirdTask.value
+        XCTAssertNil(controls.loginTask)
+        XCTAssertEqual(runs, 3)
+    }
 }

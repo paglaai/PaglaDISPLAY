@@ -20,6 +20,20 @@
                ReferencedContainer = "container:PaglaDISPLAY.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "00000000000000000000000B"
+               BuildableName = "PaglaDISPLAYTests.xctest"
+               BlueprintName = "PaglaDISPLAYTests"
+               ReferencedContainer = "container:PaglaDISPLAY.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

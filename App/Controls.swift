@@ -3,7 +3,7 @@ import SwiftUI
 @MainActor
 final class Controls: NSObject, ObservableObject {
     let monitor: Monitor
-    let transaction = DisplayTransaction()
+    let transaction: DisplayTransaction
     let store = ProfileStore()
     let airPlayStore = AirPlayTargetStore()
     let sharedProfileStore = SharedProfileStore()
@@ -37,9 +37,19 @@ final class Controls: NSObject, ObservableObject {
     }
     var panel: NSPanel?
     var loginTask: Task<Void, Never>?
+    var loginTaskID: UUID?
     var lastSafeHardwareSet: Set<Hardware>?
 
-    init(monitor: Monitor) { self.monitor = monitor }
+    init(monitor: Monitor, transaction: DisplayTransaction = DisplayTransaction()) {
+        self.monitor = monitor
+        self.transaction = transaction
+    }
+
+    func cancelLoginTask() {
+        loginTask?.cancel()
+        loginTask = nil
+        loginTaskID = nil
+    }
 
     func start() {
         do { recovery = try recoveryFile.read() ?? RecoveryState() }
@@ -84,7 +94,7 @@ final class Controls: NSObject, ObservableObject {
     }
 
     func stop() {
-        loginTask?.cancel()
+        cancelLoginTask()
         if transaction.preview != nil { transaction.revert(reason: "App closing.") }
         shortcuts.stop()
         NotificationCenter.default.removeObserver(self)
@@ -98,7 +108,7 @@ final class Controls: NSObject, ObservableObject {
             do {
                 let (before, desired) = try recoveryPlan(DisplayService.inventory())
                 guard !desired.matches(before) else { monitor.report("The confirmed layout is already active."); return }
-                loginTask?.cancel()
+                cancelLoginTask()
                 NSApp.activate()
                 try beginPreview(before, desired, title: action.title)
             } catch { monitor.report(error.localizedDescription) }

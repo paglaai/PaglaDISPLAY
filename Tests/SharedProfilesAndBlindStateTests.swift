@@ -427,4 +427,22 @@ final class SharedProfilesAndBlindStateTests: XCTestCase {
         let dualLayout = try Layout(displays: [builtInAwake, extAwake], selected: nil)
         XCTAssertTrue(dualLayout.hasExternalPlacement(in: [builtInAwake, extAwake]))
     }
+
+    @MainActor
+    func testBlindStateRejectsInactiveNonMirroredExternalDisplay() throws {
+        let builtInAwake = makeDisplay(id: 1, builtIn: true, active: true, primary: true, asleep: false)
+        let builtInAsleep = makeDisplay(id: 1, builtIn: true, active: false, primary: false, asleep: true)
+        let extInactive = makeDisplay(id: 2, builtIn: false, active: false, primary: false, mirrored: false, asleep: false)
+
+        XCTAssertTrue([extInactive].awakeExternalDisplays.isEmpty)
+        XCTAssertFalse([extInactive].hasAwakeExternalDisplay)
+
+        let unusableBaseline = [builtInAwake, extInactive].blindStateBaseline(builtInMarkedUnusable: true)
+        XCTAssertTrue(unusableBaseline.isBlind)
+        XCTAssertEqual(unusableBaseline.awakeExternalCount, 0)
+
+        let sleepingBuiltInBaseline = [builtInAsleep, extInactive].blindStateBaseline(builtInMarkedUnusable: false)
+        XCTAssertTrue(sleepingBuiltInBaseline.isBlind)
+        XCTAssertEqual(sleepingBuiltInBaseline.awakeExternalCount, 0)
+    }
 }

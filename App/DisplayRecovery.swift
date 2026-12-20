@@ -2,6 +2,117 @@ import AppKit
 import Darwin
 
 enum SafeFileIO {
+    private static let allowedSystemSymlinks: Set<String> = ["/var", "/tmp", "/etc"]
+
+    static func isTrustedOwnerUID(_ uid: uid_t) -> Bool {
+        if uid == Darwin.getuid() || uid == 0 {
+            return true
+        }
+        var pwd = passwd()
+        var pwdPtr: UnsafeMutablePointer<passwd>?
+        var pwdBuffer = [CChar](repeating: 0, count: 4096)
+        let userName: String? = pwdBuffer.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress,
+                  Darwin.getpwuid_r(uid, &pwd, base, buf.count, &pwdPtr) == 0,
+                  pwdPtr != nil,
+                  let pwName = pwd.pw_name else {
+                return nil
+            }
+            return String(cString: pwName)
+        }
+        guard let userName else {
+            return false
+        }
+        let baseGID = Int32(bitPattern: pwd.pw_gid)
+
+        var adminGID: Int32 = 80
+        var grp = group()
+        var grpPtr: UnsafeMutablePointer<group>?
+        var grpBuffer = [CChar](repeating: 0, count: 4096)
+        grpBuffer.withUnsafeMutableBufferPointer { buf in
+            if let base = buf.baseAddress,
+               Darwin.getgrnam_r("admin", &grp, base, buf.count, &grpPtr) == 0,
+               grpPtr != nil {
+                adminGID = Int32(bitPattern: grp.gr_gid)
+            }
+        }
+
+        var ngroups: Int32 = 32
+        var groups = [Int32](repeating: 0, count: Int(ngroups))
+        return userName.withCString { cName in
+            if Darwin.getgrouplist(cName, baseGID, &groups, &ngroups) < 0 {
+                guard ngroups > 0, ngroups <= 1024 else { return false }
+                groups = [Int32](repeating: 0, count: Int(ngroups))
+                guard Darwin.getgrouplist(cName, baseGID, &groups, &ngroups) >= 0 else {
+                    return false
+                }
+            }
+            return groups.prefix(Int(ngroups)).contains(adminGID)
+        }
+    }
+
+    static func verifyTrustedOwnershipAndPermissions(stat st: stat, label: String) throws {
+        guard isTrustedOwnerUID(st.st_uid) else {
+            throw DisplayIssue("Refusing untrusted owner (uid \(st.st_uid)) on \(label).")
+        }
+        guard (st.st_mode & (S_IWGRP | S_IWOTH)) == 0 else {
+            throw DisplayIssue("Refusing group- or world-writable permissions on \(label).")
+        }
+    }
+
+    private static func verifyTrustedDirectoryStat(_ st: stat, label: String) throws {
+        guard isTrustedOwnerUID(st.st_uid) else {
+            throw DisplayIssue("Refusing untrusted owner (uid \(st.st_uid)) on \(label).")
+        }
+        let isStickyRootOwned = (st.st_mode & S_ISVTX) != 0 && st.st_uid == 0
+        guard (st.st_mode & (S_IWGRP | S_IWOTH)) == 0 || isStickyRootOwned else {
+            throw DisplayIssue("Refusing group- or world-writable permissions on \(label).")
+        }
+    }
+
+    static func validateAncestorDirectories(of url: URL, allowMissingTrailingComponents: Bool = false) throws {
+        guard url.isFileURL, url.path.hasPrefix("/") else {
+            throw DisplayIssue("Invalid file path for \(url.lastPathComponent).")
+        }
+        guard !url.pathComponents.contains("..") else {
+            throw DisplayIssue("Path cannot contain parent-directory traversal.")
+        }
+        let parentComponents = url.deletingLastPathComponent().pathComponents
+        var current = ""
+        for component in parentComponents {
+            if component == "/" {
+                current = "/"
+            } else if component == "." || component.isEmpty {
+                continue
+            } else if component == ".." {
+                throw DisplayIssue("Path cannot contain parent-directory traversal.")
+            } else {
+                current = current == "/" ? "/\(component)" : "\(current)/\(component)"
+            }
+
+            var st = stat()
+            if Darwin.lstat(current, &st) != 0 {
+                let err = errno
+                if allowMissingTrailingComponents && err == ENOENT {
+                    return
+                }
+                throw DisplayIssue("Parent directory is unreadable or missing at \(current).")
+            }
+            if (st.st_mode & S_IFMT) == S_IFLNK {
+                guard allowedSystemSymlinks.contains(current),
+                      st.st_uid == 0,
+                      (st.st_mode & (S_IWGRP | S_IWOTH)) == 0 else {
+                    throw DisplayIssue("Refusing symbolic link ancestor directory at \(current).")
+                }
+                continue
+            }
+            guard (st.st_mode & S_IFMT) == S_IFDIR else {
+                throw DisplayIssue("Expected directory at \(current).")
+            }
+            try verifyTrustedDirectoryStat(st, label: current)
+        }
+    }
+
     static func readData(from url: URL, maxBytes: Int) throws -> Data? {
         try readDataAndStat(from: url, maxBytes: maxBytes)?.data
     }
@@ -12,6 +123,7 @@ enum SafeFileIO {
 
     static func readData(from url: URL, maxBytes: Int, validateStat: (stat) throws -> Void) throws -> (data: Data, stat: stat)? {
         guard url.isFileURL else { throw DisplayIssue("Invalid file URL for \(url.lastPathComponent).") }
+        try validateAncestorDirectories(of: url, allowMissingTrailingComponents: true)
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         if fd < 0 {
             let err = errno
@@ -28,6 +140,7 @@ enum SafeFileIO {
         guard (st.st_mode & S_IFMT) == S_IFREG else {
             throw DisplayIssue("Refusing to read non-regular file at \(url.lastPathComponent).")
         }
+        try verifyTrustedOwnershipAndPermissions(stat: st, label: url.lastPathComponent)
         try validateStat(st)
 
         let data = try readBoundedBytes(from: fd, maxBytes: maxBytes, label: url.lastPathComponent)
@@ -60,7 +173,12 @@ enum SafeFileIO {
     }
 
     static func ensureSafeDirectory(_ directory: URL, posixPermissions: Int16? = nil) throws {
-        guard directory.isFileURL else { throw DisplayIssue("Invalid directory URL.") }
+        guard directory.isFileURL, directory.path.hasPrefix("/") else { throw DisplayIssue("Invalid directory URL.") }
+        guard !directory.pathComponents.contains("..") else {
+            throw DisplayIssue("Directory path cannot contain parent-directory traversal.")
+        }
+        try validateAncestorDirectories(of: directory, allowMissingTrailingComponents: true)
+
         var st = stat()
         if Darwin.lstat(directory.path, &st) == 0 {
             if (st.st_mode & S_IFMT) == S_IFLNK {
@@ -69,17 +187,33 @@ enum SafeFileIO {
             guard (st.st_mode & S_IFMT) == S_IFDIR else {
                 throw DisplayIssue("Expected directory at \(directory.lastPathComponent).")
             }
+            try verifyTrustedDirectoryStat(st, label: directory.lastPathComponent)
         } else {
-            let attrs: [FileAttributeKey: Any]? = posixPermissions.map { [.posixPermissions: NSNumber(value: $0)] }
+            let err = errno
+            guard err == ENOENT else {
+                throw DisplayIssue("Could not inspect directory at \(directory.lastPathComponent) (\(String(cString: strerror(err)))).")
+            }
+            let attrs: [FileAttributeKey: Any] = [.posixPermissions: NSNumber(value: posixPermissions ?? 0o700)]
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: attrs)
-            if Darwin.lstat(directory.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+            try validateAncestorDirectories(of: directory, allowMissingTrailingComponents: false)
+            guard Darwin.lstat(directory.path, &st) == 0 else {
+                throw DisplayIssue("Could not verify directory at \(directory.lastPathComponent).")
+            }
+            if (st.st_mode & S_IFMT) == S_IFLNK {
                 throw DisplayIssue("Refusing to use symbolic link directory at \(directory.lastPathComponent).")
             }
+            guard (st.st_mode & S_IFMT) == S_IFDIR else {
+                throw DisplayIssue("Expected directory at \(directory.lastPathComponent).")
+            }
+            try verifyTrustedDirectoryStat(st, label: directory.lastPathComponent)
         }
     }
 
     static func writeData(_ data: Data, to url: URL, maxBytes: Int, posixPermissions: mode_t = 0o600) throws {
-        guard url.isFileURL else { throw DisplayIssue("Invalid file URL for \(url.lastPathComponent).") }
+        guard url.isFileURL, url.path.hasPrefix("/") else { throw DisplayIssue("Invalid file URL for \(url.lastPathComponent).") }
+        guard !url.pathComponents.contains("..") else {
+            throw DisplayIssue("Path cannot contain parent-directory traversal.")
+        }
         guard data.count <= maxBytes else {
             throw DisplayIssue("\(url.lastPathComponent) exceeds \(maxBytes) bytes.")
         }
@@ -94,6 +228,7 @@ enum SafeFileIO {
             guard (existingStat.st_mode & S_IFMT) == S_IFREG else {
                 throw DisplayIssue("Refusing to overwrite non-regular file at \(url.lastPathComponent).")
             }
+            try verifyTrustedOwnershipAndPermissions(stat: existingStat, label: url.lastPathComponent)
         }
 
         let tempURL = parent.appending(path: ".\(url.lastPathComponent).tmp.\(UUID().uuidString)")

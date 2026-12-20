@@ -1,4 +1,5 @@
 import AppIntents
+import AppKit
 import Foundation
 
 enum AppearanceOption: String, AppEnum {
@@ -48,45 +49,72 @@ enum WorkspaceSplitOption: String, AppEnum {
 
 struct MirrorToExternalIntent: AppIntent {
     static let title: LocalizedStringResource = "Mirror to External Display"
-    static let description = IntentDescription("Makes your connected monitor or TV the primary screen and mirrors your built-in display onto it.")
-    static let openAppWhenRun = false
+    static let description = IntentDescription("Previews making your connected monitor or TV the primary screen and mirroring your built-in display onto it.")
+    static let openAppWhenRun = true
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let live = try DisplayService.inventory()
+        let dialog = try Self.perform(controls: (NSApp.delegate as? Delegate)?.controls)
+        return .result(dialog: dialog)
+    }
+
+    @MainActor
+    static func perform(
+        controls: Controls?,
+        inventory: @MainActor () throws -> [Display] = DisplayService.inventory,
+        startPreview: @MainActor (Controls, Layout, Layout, String) throws -> Void = { controls, desired, before, title in
+            try controls.requestIntentPreview(desired, from: before, title: title)
+        }
+    ) throws -> IntentDialog {
+        let live = try inventory()
         guard let desired = try Layout.headlessMirror(displays: live) else {
-            let hasExternal = live.contains { !$0.builtIn && !$0.asleep }
-            return .result(dialog: IntentDialog(hasExternal
+            return IntentDialog(live.hasAwakeExternalDisplay
                 ? "Your external display is already primary and mirrored."
-                : "No connected external monitor or TV was found."))
+                : "No connected external monitor or TV was found.")
+        }
+        guard let controls else {
+            throw DisplayIssue("PaglaDISPLAY must be active to preview display changes.")
         }
         let before = try Layout(displays: live, selected: nil)
-        let tx = DisplayTransaction()
-        try tx.applyDirectly(desired, from: before)
         let targetName = live.first(where: { $0.hardware == desired.anchor })?.name ?? "external display"
-        return .result(dialog: IntentDialog("Mirrored your display onto \(targetName)."))
+        try startPreview(controls, desired, before, "Mirror to \(targetName)")
+        return IntentDialog("Started 15-second preview to mirror onto \(targetName). Confirm on screen to keep this layout.")
     }
 }
 
 struct MakeExternalPrimaryIntent: AppIntent {
     static let title: LocalizedStringResource = "Make External Display Primary"
-    static let description = IntentDescription("Switches your main desktop and menu bar to the connected external display.")
-    static let openAppWhenRun = false
+    static let description = IntentDescription("Previews switching your main desktop and menu bar to the connected external display.")
+    static let openAppWhenRun = true
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let live = try DisplayService.inventory()
-        guard let external = live.first(where: { !$0.builtIn && !$0.asleep && ($0.active || $0.mirrored) }) else {
-            return .result(dialog: IntentDialog("No external display is currently connected."))
+        let dialog = try Self.perform(controls: (NSApp.delegate as? Delegate)?.controls)
+        return .result(dialog: dialog)
+    }
+
+    @MainActor
+    static func perform(
+        controls: Controls?,
+        inventory: @MainActor () throws -> [Display] = DisplayService.inventory,
+        startPreview: @MainActor (Controls, Layout, Layout, String) throws -> Void = { controls, desired, before, title in
+            try controls.requestIntentPreview(desired, from: before, title: title)
+        }
+    ) throws -> IntentDialog {
+        let live = try inventory()
+        guard let external = live.awakeExternalDisplays.first else {
+            return IntentDialog("No external display is currently connected.")
         }
         let before = try Layout(displays: live, selected: external.hardware)
         let desired = try before.target(.preferred, displays: live, mode: nil, previous: nil)
         guard !desired.matches(before) else {
-            return .result(dialog: IntentDialog("\(external.name) is already your primary display."))
+            return IntentDialog("\(external.name) is already your primary display.")
         }
-        let tx = DisplayTransaction()
-        try tx.applyDirectly(desired, from: before)
-        return .result(dialog: IntentDialog("\(external.name) is now your primary display."))
+        guard let controls else {
+            throw DisplayIssue("PaglaDISPLAY must be active to preview display changes.")
+        }
+        try startPreview(controls, desired, before, "Make \(external.name) primary")
+        return IntentDialog("Started 15-second preview with \(external.name) as primary. Confirm on screen to keep this layout.")
     }
 }
 

@@ -128,42 +128,8 @@ struct SharedProfileStore: Sendable {
         }
     }
 
-    private static let allowedSystemSymlinks: Set<String> = ["/var", "/tmp", "/etc"]
-
     static func validateAncestorDirectories(of url: URL) throws {
-        guard url.isFileURL, url.path.hasPrefix("/") else {
-            throw DisplayIssue("Invalid wallpaper file path.")
-        }
-        let parentComponents = url.deletingLastPathComponent().pathComponents
-        var current = ""
-        for component in parentComponents {
-            if component == "/" {
-                current = "/"
-                continue
-            }
-            if component == "." || component.isEmpty {
-                continue
-            }
-            if component == ".." {
-                throw DisplayIssue("Wallpaper path cannot contain parent-directory traversal.")
-            }
-            current = current == "/" ? "/\(component)" : "\(current)/\(component)"
-            var st = stat()
-            guard Darwin.lstat(current, &st) == 0 else {
-                throw DisplayIssue("Wallpaper parent directory is unreadable or missing.")
-            }
-            if (st.st_mode & S_IFMT) == S_IFLNK {
-                guard allowedSystemSymlinks.contains(current),
-                      st.st_uid == 0,
-                      (st.st_mode & (S_IWGRP | S_IWOTH)) == 0 else {
-                    throw DisplayIssue("Refusing symbolic link ancestor directory at \(current).")
-                }
-                continue
-            }
-            guard (st.st_mode & S_IFMT) == S_IFDIR else {
-                throw DisplayIssue("Expected directory in wallpaper path at \(current).")
-            }
-        }
+        try SafeFileIO.validateAncestorDirectories(of: url, allowMissingTrailingComponents: false)
     }
 
     private final class FDStreamContext {
@@ -382,59 +348,11 @@ struct SharedProfileStore: Sendable {
     }
 
     static func verifyTrustedOwnershipAndPermissions(stat st: stat, label: String) throws {
-        guard isTrustedOwnerUID(st.st_uid) else {
-            throw DisplayIssue("Refusing untrusted owner (uid \(st.st_uid)) on \(label).")
-        }
-        guard (st.st_mode & (S_IWGRP | S_IWOTH)) == 0 else {
-            throw DisplayIssue("Refusing group- or world-writable permissions on \(label).")
-        }
+        try SafeFileIO.verifyTrustedOwnershipAndPermissions(stat: st, label: label)
     }
 
     static func isTrustedOwnerUID(_ uid: uid_t) -> Bool {
-        if uid == Darwin.getuid() || uid == 0 {
-            return true
-        }
-        var pwd = passwd()
-        var pwdPtr: UnsafeMutablePointer<passwd>?
-        var pwdBuffer = [CChar](repeating: 0, count: 4096)
-        let userName: String? = pwdBuffer.withUnsafeMutableBufferPointer { buf in
-            guard let base = buf.baseAddress,
-                  Darwin.getpwuid_r(uid, &pwd, base, buf.count, &pwdPtr) == 0,
-                  pwdPtr != nil,
-                  let pwName = pwd.pw_name else {
-                return nil
-            }
-            return String(cString: pwName)
-        }
-        guard let userName else {
-            return false
-        }
-        let baseGID = Int32(bitPattern: pwd.pw_gid)
-
-        var adminGID: Int32 = 80
-        var grp = group()
-        var grpPtr: UnsafeMutablePointer<group>?
-        var grpBuffer = [CChar](repeating: 0, count: 4096)
-        grpBuffer.withUnsafeMutableBufferPointer { buf in
-            if let base = buf.baseAddress,
-               Darwin.getgrnam_r("admin", &grp, base, buf.count, &grpPtr) == 0,
-               grpPtr != nil {
-                adminGID = Int32(bitPattern: grp.gr_gid)
-            }
-        }
-
-        var ngroups: Int32 = 32
-        var groups = [Int32](repeating: 0, count: Int(ngroups))
-        return userName.withCString { cName in
-            if Darwin.getgrouplist(cName, baseGID, &groups, &ngroups) < 0 {
-                guard ngroups > 0, ngroups <= 1024 else { return false }
-                groups = [Int32](repeating: 0, count: Int(ngroups))
-                guard Darwin.getgrouplist(cName, baseGID, &groups, &ngroups) >= 0 else {
-                    return false
-                }
-            }
-            return groups.prefix(Int(ngroups)).contains(adminGID)
-        }
+        SafeFileIO.isTrustedOwnerUID(uid)
     }
 }
 

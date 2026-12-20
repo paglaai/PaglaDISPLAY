@@ -65,7 +65,7 @@ struct BlindStateBaseline: Equatable, Sendable {
 
 extension Array where Element == Display {
     var activeDisplays: [Display] { filter(\.active) }
-    var awakeExternalDisplays: [Display] { filter { !$0.builtIn && !$0.asleep } }
+    var awakeExternalDisplays: [Display] { filter { !$0.builtIn && !$0.asleep && ($0.active || $0.mirrored) } }
     var hasAwakeExternalDisplay: Bool { !awakeExternalDisplays.isEmpty }
     var externalOnly: Bool {
         !activeDisplays.isEmpty && activeDisplays.allSatisfy { !$0.builtIn }

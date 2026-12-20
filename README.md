@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/paglaai/PaglaDISPLAY/actions/workflows/ci.yml"><img src="https://github.com/paglaai/PaglaDISPLAY/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
   <a href="https://github.com/paglaai/PaglaDISPLAY/releases"><img src="https://img.shields.io/badge/macOS-14%2B-0A0A0B?style=flat-square" alt="macOS 14 and later"></a>
-  <a href="https://github.com/paglaai/PaglaDISPLAY/releases"><img src="https://img.shields.io/badge/version-0.4.1-6B7EFF?style=flat-square" alt="Version 0.4.1"></a>
+  <a href="https://github.com/paglaai/PaglaDISPLAY/releases"><img src="https://img.shields.io/badge/version-0.4.2-6B7EFF?style=flat-square" alt="Version 0.4.2"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-0A0A0B?style=flat-square" alt="MIT license"></a>
   <a href="https://github.com/paglaai/PaglaDESIGN/tree/v2.2.1"><img src="https://img.shields.io/badge/design-PaglaDESIGN_v2.2.1-6B7EFF?style=flat-square" alt="PaglaDESIGN v2.2.1"></a>
 </p>
@@ -54,7 +54,7 @@ Display changes run as temporary previews with a 15-second confirmation window. 
 
 ## Get started
 
-Download the latest Universal (`arm64` + `x86_64`) disk image (`PaglaDISPLAY-0.4.1.dmg`) and `.sha256` checksum from [Releases](https://github.com/paglaai/PaglaDISPLAY/releases), verify the checksum if desired, open the disk image, and drag PaglaDISPLAY to **Applications**. The app is ad-hoc signed. If macOS blocks its first launch, open **System Settings → Privacy & Security** and choose **Open Anyway** for PaglaDISPLAY, or inspect the source and build it locally.
+Download the latest Universal (`arm64` + `x86_64`) disk image (`PaglaDISPLAY-0.4.2.dmg`) and `.sha256` checksum from [Releases](https://github.com/paglaai/PaglaDISPLAY/releases), verify the checksum if desired, open the disk image, and drag PaglaDISPLAY to **Applications**. The app is ad-hoc signed. If macOS blocks its first launch, open **System Settings → Privacy & Security** and choose **Open Anyway** for PaglaDISPLAY, or inspect the source and build it locally.
 
 1. Open **PaglaDISPLAY** from the menu bar and choose **Settings…**.
 2. Review **Overview** to confirm connected displays and blind-state status.
@@ -79,7 +79,7 @@ The project has no third-party dependencies. Release builds enable Hardened Runt
 ./scripts/build-dmg.sh
 ```
 
-This writes `dist/PaglaDISPLAY-0.4.1.dmg` and `dist/PaglaDISPLAY-0.4.1.dmg.sha256`.
+This writes `dist/PaglaDISPLAY-0.4.2.dmg` and `dist/PaglaDISPLAY-0.4.2.dmg.sha256`.
 
 ## Design
 
@@ -104,13 +104,13 @@ The interface implements [PaglaDESIGN v2.2.1](https://github.com/paglaai/PaglaDE
 | **[PaglaDISPLAY](https://github.com/paglaai/PaglaDISPLAY)** | Native macOS Display & Layout Control Room | [Releases](https://github.com/paglaai/PaglaDISPLAY/releases) |
 | **[PaglaSPACE](https://github.com/paglaai/PaglaSPACE)** | Sovereign Web Gateway & Showcase | [www.paglaai.space](https://www.paglaai.space) |
 | **[PaglaDESIGN](https://github.com/paglaai/PaglaDESIGN)** | Canonical Design Authority & FastMCP | [paglaai.github.io/pagladesign](https://paglaai.github.io/pagladesign) |
-| **[PaglaMLX](https://github.com/paglaai/PaglaMLX)** | Apple Silicon Local MLX Inference | [paglaai.space/products/paglamlx.html](https://www.paglaai.space/products/paglamlx.html) |
+| **[PaglaMLX](https://github.com/paglaai/PaglaMLX)** | Apple Silicon Local MLX Inference | [paglaai.space/products/paglamlx.html](https://paglaai.space/products/paglamlx.html) |
 | **[PaglaHUB](https://github.com/paglaai/PaglaHUB)** | Local-First Filesystem & Knowledge Workstation | [PaglaHUB](https://github.com/paglaai/PaglaHUB) |
-| **[PaglaGPT](https://github.com/paglaai/PaglaGPT)** | Sovereign AI Architect & Reasoner | [paglaai.space/products/paglagpt.html](https://www.paglaai.space/products/paglagpt.html) |
-| **[PaglaROUTER](https://github.com/paglaai/PaglaROUTER)** | Fail-Closed LLM Load Balancer & Proxy | [paglaai.space/products/](https://www.paglaai.space/products/) |
+| **[PaglaGPT](https://github.com/paglaai/PaglaGPT)** | Sovereign AI Architect & Reasoner | [paglaai.space/products/paglagpt.html](https://paglaai.space/products/paglagpt.html) |
+| **[PaglaROUTER](https://github.com/paglaai/PaglaROUTER)** | Fail-Closed LLM Load Balancer & Proxy | [paglaai.space/products/](https://paglaai.space/products/) |
 | **[PaglaDOC](https://github.com/paglaai/PaglaDOC)** | Fern Documentation & OpenAPI Engine | [paglaai.docs.buildwithfern.com](https://paglaai.docs.buildwithfern.com) |
-| **[PaglaEXTENSION](https://github.com/paglaai/PaglaEXTENSION)** | Ambient Browser Companion & Sidecar | [paglaai.space/products/](https://www.paglaai.space/products/) |
-| **[B3K4R](https://github.com/paglaai/B3K4R)** | Autonomous Agent & Workflow Daemon | [paglaai.space/products/](https://www.paglaai.space/products/) |
+| **[PaglaEXTENSION](https://github.com/paglaai/PaglaEXTENSION)** | Ambient Browser Companion & Sidecar | [paglaai.space/products/](https://paglaai.space/products/) |
+| **[B3K4R](https://github.com/paglaai/B3K4R)** | Autonomous Agent & Workflow Daemon | [paglaai.space/products/](https://paglaai.space/products/) |
 
 ## Communications & Inquiries
 

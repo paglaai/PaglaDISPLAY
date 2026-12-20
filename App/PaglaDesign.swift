@@ -5,7 +5,7 @@ import SwiftUI
 // Native mapping of PaglaDESIGN v2.2.1. One rem corresponds to 16 points.
 enum PaglaDesign {
     static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.2"
     }
     static let title = Font.custom("PaglaSans-Light", size: 28, relativeTo: .title)
     static let wordmark = Font.custom("PaglaSans-Light", size: 20, relativeTo: .title3)

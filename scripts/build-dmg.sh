@@ -26,7 +26,7 @@ VERSION="${VERSION:-$(
     | awk -F ' = ' '/^[[:space:]]*MARKETING_VERSION = /{print $2; exit}' \
     | tr -d '[:space:]'
 )}"
-VERSION="${VERSION:-0.4.1}"
+VERSION="${VERSION:-0.4.2}"
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pagladisplay-dmg.XXXXXX")"
 cleanup() {
