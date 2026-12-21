@@ -46,11 +46,28 @@ jobs:
           VERSION="${VERSION%.dmg}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Verify release tag
+        id: release
+        env:
+          EXPECTED_TAG: v${{ steps.dmg.outputs.version }}
+          MANUAL_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG="${MANUAL_TAG:-${EXPECTED_TAG}}"
+          fi
+          if [[ "${RELEASE_TAG}" != "${EXPECTED_TAG}" ]]; then
+            echo "error: release tag ${RELEASE_TAG} does not match built version ${EXPECTED_TAG}" >&2
+            exit 1
+          fi
+          echo "tag_name=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: ${{ inputs.tag != '' && inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.dmg.outputs.version)) }}
-          name: PaglaDISPLAY ${{ inputs.tag != '' && inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.dmg.outputs.version)) }}
+          tag_name: ${{ steps.release.outputs.tag_name }}
+          name: PaglaDISPLAY ${{ steps.release.outputs.tag_name }}
           generate_release_notes: true
           files: |
             dist/PaglaDISPLAY-*.dmg

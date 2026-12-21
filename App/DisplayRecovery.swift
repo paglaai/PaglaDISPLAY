@@ -229,6 +229,19 @@ enum SafeFileIO {
                 throw DisplayIssue("Refusing to overwrite non-regular file at \(url.lastPathComponent).")
             }
             try verifyTrustedOwnershipAndPermissions(stat: existingStat, label: url.lastPathComponent)
+
+            let existingFD = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            guard existingFD >= 0 else {
+                throw DisplayIssue("Could not securely reopen \(url.lastPathComponent).")
+            }
+            defer { Darwin.close(existingFD) }
+            var existingFDStat = stat()
+            guard Darwin.fstat(existingFD, &existingFDStat) == 0,
+                  (existingFDStat.st_mode & S_IFMT) == S_IFREG,
+                  existingFDStat.st_dev == existingStat.st_dev,
+                  existingFDStat.st_ino == existingStat.st_ino else {
+                throw DisplayIssue("Refusing to overwrite a changed file at \(url.lastPathComponent).")
+            }
         }
 
         let tempURL = parent.appending(path: ".\(url.lastPathComponent).tmp.\(UUID().uuidString)")
@@ -262,6 +275,24 @@ enum SafeFileIO {
         } catch {
             Darwin.close(fd)
             throw error
+        }
+
+        var tempStat = stat()
+        guard Darwin.lstat(tempURL.path, &tempStat) == 0,
+              (tempStat.st_mode & S_IFMT) == S_IFREG else {
+            throw DisplayIssue("Could not verify temporary file for \(url.lastPathComponent).")
+        }
+        let tempFD = Darwin.open(tempURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard tempFD >= 0 else {
+            throw DisplayIssue("Could not securely reopen temporary file for \(url.lastPathComponent).")
+        }
+        defer { Darwin.close(tempFD) }
+        var tempFDStat = stat()
+        guard Darwin.fstat(tempFD, &tempFDStat) == 0,
+              (tempFDStat.st_mode & S_IFMT) == S_IFREG,
+              tempFDStat.st_dev == tempStat.st_dev,
+              tempFDStat.st_ino == tempStat.st_ino else {
+            throw DisplayIssue("Refusing to finalize a changed temporary file for \(url.lastPathComponent).")
         }
 
         guard Darwin.rename(tempURL.path, url.path) == 0 else {

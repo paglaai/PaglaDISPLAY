@@ -98,7 +98,7 @@ struct AppearanceSettings: View {
         .onAppear(perform: loadDesired)
         .onChange(of: controls.profile) { loadDesired() }
         DesignSection("Account profile") {
-            Text("Each account imports its own copy. A wallpaper image must be readable from that account.")
+            Text("The selected account profile is imported into this desktop session; appearance and wallpaper apply here, not to a different logged-in account.")
             HStack { Button("Import JSON…", action: controls.importProfile); Button("Export JSON…", action: controls.exportProfile) }
         }
         LoginItemSettings(model: model)
