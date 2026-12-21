@@ -216,9 +216,7 @@ struct SharedProfileStore: Sendable {
         guard Darwin.fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
             throw DisplayIssue("Wallpaper path must be a regular image file.")
         }
-        guard (st.st_mode & S_IWOTH) == 0 else {
-            throw DisplayIssue("Refusing world-writable wallpaper image.")
-        }
+        try Self.verifyTrustedOwnershipAndPermissions(stat: st, label: url.lastPathComponent)
         guard st.st_size >= 0, st.st_size <= Int64(maxWallpaperBytes) else {
             throw DisplayIssue("\(url.lastPathComponent) exceeds \(maxWallpaperBytes) bytes.")
         }
@@ -286,20 +284,40 @@ struct SharedProfileStore: Sendable {
     func delete(username: String) throws -> URL? {
         try verifySafeSharedDirectoriesIfPresent()
         let url = try fileURL(for: username)
-        var st = stat()
-        if Darwin.lstat(url.path, &st) == 0 {
-            if (st.st_mode & S_IFMT) == S_IFLNK {
+        try Self.validateAncestorDirectories(of: url, allowMissingTrailingComponents: true)
+
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        if fd < 0 {
+            let err = errno
+            if err == ENOENT { return nil }
+            if err == ELOOP {
                 throw DisplayIssue("Refusing to remove symbolic link at \(url.lastPathComponent).")
             }
-            guard (st.st_mode & S_IFMT) == S_IFREG else {
-                throw DisplayIssue("Refusing to remove non-regular file at \(url.lastPathComponent).")
-            }
-            try Self.verifyTrustedOwnershipAndPermissions(stat: st, label: url.lastPathComponent)
-            var trashedURL: NSURL?
-            try FileManager.default.trashItem(at: url, resultingItemURL: &trashedURL)
-            return trashedURL as URL?
+            throw DisplayIssue("Could not open \(url.lastPathComponent) for deletion.")
         }
-        return nil
+        defer { Darwin.close(fd) }
+
+        var fdStat = stat()
+        guard Darwin.fstat(fd, &fdStat) == 0 else {
+            throw DisplayIssue("Could not inspect \(url.lastPathComponent) for deletion.")
+        }
+        guard (fdStat.st_mode & S_IFMT) == S_IFREG else {
+            throw DisplayIssue("Refusing to remove non-regular file at \(url.lastPathComponent).")
+        }
+        try Self.verifyTrustedOwnershipAndPermissions(stat: fdStat, label: url.lastPathComponent)
+
+        var pathStat = stat()
+        guard Darwin.lstat(url.path, &pathStat) == 0 else {
+            if errno == ENOENT { return nil }
+            throw DisplayIssue("Could not verify \(url.lastPathComponent) before deletion.")
+        }
+        guard pathStat.st_dev == fdStat.st_dev, pathStat.st_ino == fdStat.st_ino else {
+            throw DisplayIssue("Refusing to delete a changed profile file.")
+        }
+
+        var trashedURL: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &trashedURL)
+        return trashedURL as URL?
     }
 
     func listUsernames() throws -> [String] {

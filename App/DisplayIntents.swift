@@ -200,7 +200,7 @@ struct SplitWorkspaceIntent: AppIntent {
 
 struct ApplyAccountProfileIntent: AppIntent {
     static let title: LocalizedStringResource = "Apply Shared Account Profile"
-    static let description = IntentDescription("Applies the saved PaglaDISPLAY shared profile (appearance, headless safe mode, and wallpaper) for the current or specified local account.")
+    static let description = IntentDescription("Imports the saved PaglaDISPLAY profile for the selected local account, then applies appearance, headless safe mode, and wallpaper to the currently running desktop session.")
     static let openAppWhenRun = false
 
     @Parameter(title: "Account Username")

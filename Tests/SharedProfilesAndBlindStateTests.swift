@@ -226,9 +226,11 @@ final class SharedProfilesAndBlindStateTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o644)], ofItemAtPath: validURL.path)
         XCTAssertEqual(try SharedProfileStore.validateWallpaperImage(at: validURL.path), validURL)
 
-        // World-writable image (0o666) must be rejected.
-        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o666)], ofItemAtPath: validURL.path)
-        XCTAssertThrowsError(try SharedProfileStore.validateWallpaperImage(at: validURL.path))
+        // Group- and world-writable images (0o664 and 0o666) must be rejected.
+        for badMode in [NSNumber(value: 0o664), NSNumber(value: 0o666)] {
+            try FileManager.default.setAttributes([.posixPermissions: badMode], ofItemAtPath: validURL.path)
+            XCTAssertThrowsError(try SharedProfileStore.validateWallpaperImage(at: validURL.path))
+        }
         try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o644)], ofItemAtPath: validURL.path)
 
         // Symlinked image must be rejected.
