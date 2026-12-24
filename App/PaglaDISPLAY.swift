@@ -12,20 +12,39 @@ enum EntryPoint {
             print("Hardware:", host.model, host.processor)
             print("Visible local accounts:", host.accounts.count, "· Identified input products:", host.inputDevices.count)
             for note in host.notes { print(note) }
+            for warning in SharedLaunchAgent.audit().warnings { print("LaunchAgent:", warning) }
+            for finding in LegacyHDMIDetector.scan() { print("HDMI:", finding.hint) }
+            let dupFonts = FontDuplicateChecker.scan()
+            if !dupFonts.isEmpty {
+                let sample = dupFonts.prefix(5).map(\.filename).joined(separator: ", ")
+                print("Duplicate fonts:", dupFonts.count, "stale user duplicate(s):", sample)
+            }
             print(monitor.diagnosticText())
             print("Recommendation:", monitor.recommendation)
             return
         }
         if Array(CommandLine.arguments.dropFirst()) == ["--login-layout-status"] {
-            let status = SMAppService.mainApp.status
+            if let note = LoginLayout.migrateLegacyPreferenceIfNeeded() {
+                print("Migration:", note)
+            }
+            let audit = SharedLaunchAgent.audit()
+            let status = audit.loginItemStatus
             print("Login item:", status == .enabled ? "enabled" : status == .requiresApproval ? "awaiting approval" : "unavailable (\(status.rawValue))")
+            print("Global LaunchAgent:", audit.globalPlistPresent ? "present" : "absent")
+            print("User LaunchAgent:", audit.userPlistPresent ? "present" : "absent")
+            for warning in audit.warnings { print("Warning:", warning) }
             print("Default login layout:", UserDefaults.standard.bool(forKey: LoginLayout.preferenceKey) ? "on" : "off")
+            print("Headless safe mode:", LoginLayout.headlessSafeModeEnabled ? "on" : "off")
             do {
                 _ = NSApplication.shared
                 let displays = try DisplayService.inventory()
                 let current = try Layout(displays: displays, selected: nil)
                 let saved = try PresetLibrary.read().preferred(for: current)
-                let desired = try saved?.target(from: current, displays: displays) ?? current.recommended(displays: displays)
+                let desired = try saved?.target(from: current, displays: displays) ?? current.recommended(
+                    displays: displays,
+                    builtInMarkedUnusable: DisplayService.builtInMarkedUnusable,
+                    headlessSafeMode: LoginLayout.headlessSafeModeEnabled
+                )
                 print("Detected login target:", saved?.name ?? "Detected desktop")
                 print("Current layout matches:", current.matches(desired))
             } catch { print("Display inventory:", error.localizedDescription) }
@@ -70,6 +89,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
         let realSession = NSClassFromString("XCTestCase") == nil
         model.start(recordSession: realSession)
         if realSession {
+            if let migrationNote = LoginLayout.migrateLegacyPreferenceIfNeeded() {
+                model.record(migrationNote)
+            }
             controls.start()
             if loginLaunch || LoginLayout.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent) {
                 controls.prepareLoginLayout()

@@ -28,7 +28,7 @@ Use the shared Xcode scheme `PaglaDISPLAY` and unit test target `PaglaDISPLAYTes
 xcodebuild -project PaglaDISPLAY.xcodeproj -scheme PaglaDISPLAY -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO build test
 ```
 
-To package a Universal (`arm64` + `x86_64`) Release disk image (`dist/PaglaDISPLAY-0.4.1.dmg`) and `.sha256` checksum locally, run `./scripts/build-dmg.sh`. Tagged `v*` releases are also built and published to GitHub Releases via `.github/workflows/release.yml`.
+To package a Universal (`arm64` + `x86_64`) Release disk image (`dist/PaglaDISPLAY-0.4.2.dmg`) and `.sha256` checksum locally, run `./scripts/build-dmg.sh`. Tagged `v*` releases are also built and published to GitHub Releases via `.github/workflows/release.yml`.
 
 Automated unit tests cover mocked display transactions, blind-state detection, shared profile round-trips and symlink rejection, AirPlay target validation, pure window-tiling/clamp geometry, VNC URL/port formatting, and bounded preset reads. Live hardware behavior (physical monitors, DDC/CI, AirPlay, Screen Sharing) must be verified separately on target hardware.
 

@@ -1,7 +1,9 @@
 import AppKit
+import CoreText
 import Darwin
 import IOKit
 import OpenDirectory
+import ServiceManagement
 import SwiftUI
 
 struct MachineInventory: Sendable {
@@ -85,15 +87,215 @@ private struct ActivitySample {
     }
 }
 
+struct DuplicateFontEntry: Equatable, Sendable, Identifiable {
+    let filename: String
+    let userURL: URL
+    let systemURL: URL
+    let userSize: Int64
+    let systemSize: Int64
+    let userVersion: String?
+    let systemVersion: String?
+    var id: String { filename }
+}
+
+enum FontDuplicateChecker {
+    private static let maxScannedEntries = 500
+
+    static var defaultUserFontsDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Fonts", directoryHint: .isDirectory)
+    }
+
+    static var defaultSystemFontsDirectory: URL {
+        URL(fileURLWithPath: "/Library/Fonts", isDirectory: true)
+    }
+
+    static func scan(
+        userFontsDir: URL = defaultUserFontsDirectory,
+        systemFontsDir: URL = defaultSystemFontsDirectory
+    ) -> [DuplicateFontEntry] {
+        let fm = FileManager.default
+        guard let userEntries = try? fm.contentsOfDirectory(
+            at: userFontsDir,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        var results: [DuplicateFontEntry] = []
+        for userURL in userEntries.prefix(maxScannedEntries) {
+            let filename = userURL.lastPathComponent
+            let systemURL = systemFontsDir.appending(path: filename)
+            var userStat = stat()
+            var systemStat = stat()
+            guard Darwin.lstat(userURL.path, &userStat) == 0,
+                  (userStat.st_mode & S_IFMT) == S_IFREG,
+                  Darwin.lstat(systemURL.path, &systemStat) == 0,
+                  (systemStat.st_mode & S_IFMT) == S_IFREG else {
+                continue
+            }
+            let userSize = Int64(userStat.st_size)
+            let systemSize = Int64(systemStat.st_size)
+            let userVersion = fontVersion(at: userURL)
+            let systemVersion = fontVersion(at: systemURL)
+            let sizeDiffers = userSize != systemSize
+            let versionDiffers = userVersion != nil && systemVersion != nil && userVersion != systemVersion
+            if sizeDiffers || versionDiffers {
+                results.append(DuplicateFontEntry(
+                    filename: filename,
+                    userURL: userURL,
+                    systemURL: systemURL,
+                    userSize: userSize,
+                    systemSize: systemSize,
+                    userVersion: userVersion,
+                    systemVersion: systemVersion
+                ))
+            }
+        }
+        return results.sorted { $0.filename.localizedStandardCompare($1.filename) == .orderedAscending }
+    }
+
+    static func trashUserDuplicates(
+        _ entries: [DuplicateFontEntry],
+        clearUserCache: Bool = true
+    ) -> (trashed: Int, errors: [String]) {
+        var trashed = 0
+        var errors: [String] = []
+        for entry in entries {
+            var st = stat()
+            guard Darwin.lstat(entry.userURL.path, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFREG,
+                  st.st_uid == Darwin.getuid() else {
+                errors.append("Skipped \(entry.filename) (not a regular user-owned file).")
+                continue
+            }
+            do {
+                var resulting: NSURL?
+                try FileManager.default.trashItem(at: entry.userURL, resultingItemURL: &resulting)
+                trashed += 1
+            } catch {
+                errors.append("\(entry.filename): \(error.localizedDescription)")
+            }
+        }
+        if clearUserCache && trashed > 0 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/atsutil")
+            process.arguments = ["databases", "-removeUser"]
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            do {
+                try process.run()
+                process.waitUntilExit()
+                if process.terminationStatus != 0 {
+                    errors.append("atsutil exited with status \(process.terminationStatus).")
+                }
+            } catch {
+                errors.append("Could not run atsutil: \(error.localizedDescription)")
+            }
+        }
+        return (trashed, errors)
+    }
+
+    private static func fontVersion(at url: URL) -> String? {
+        guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+              let first = descriptors.first else {
+            return nil
+        }
+        let font = CTFontCreateWithFontDescriptor(first, 0, nil)
+        return CTFontCopyName(font, kCTFontVersionNameKey) as String?
+    }
+}
+
+@MainActor
+struct DisplayAccessibilityState: Equatable, Sendable {
+    let primaryBackingScale: CGFloat
+    let reduceTransparency: Bool
+    let increaseContrast: Bool
+    let reduceMotion: Bool
+    let disableCursorMagnification: Bool?
+    let tableViewDefaultSizeMode: Int?
+    let reduceDesktopTinting: Bool?
+
+    var isNonRetina: Bool { primaryBackingScale == 1.0 }
+
+    static func readCurrent() -> Self {
+        let scale = NSScreen.main?.backingScaleFactor ?? NSScreen.screens.first?.backingScaleFactor ?? 0
+        let ws = NSWorkspace.shared
+        let cursorDisable = CFPreferencesCopyAppValue(
+            "CGDisableCursorLocationMagnification" as CFString,
+            "com.apple.universalaccess" as CFString
+        ) as? Bool
+        let tableMode = CFPreferencesCopyAppValue(
+            "NSTableViewDefaultSizeMode" as CFString,
+            kCFPreferencesAnyApplication
+        ) as? Int
+        let reduceTint = CFPreferencesCopyAppValue(
+            "AppleReduceDesktopTinting" as CFString,
+            kCFPreferencesAnyApplication
+        ) as? Bool
+        return Self(
+            primaryBackingScale: scale,
+            reduceTransparency: ws.accessibilityDisplayShouldReduceTransparency,
+            increaseContrast: ws.accessibilityDisplayShouldIncreaseContrast,
+            reduceMotion: ws.accessibilityDisplayShouldReduceMotion,
+            disableCursorMagnification: cursorDisable,
+            tableViewDefaultSizeMode: tableMode,
+            reduceDesktopTinting: reduceTint
+        )
+    }
+}
+
 struct PreflightView: View {
     @ObservedObject var model: Monitor
     @ObservedObject var controls: Controls
     let openDisplays, openAppearance: () -> Void
     @State private var utilization = "Sampling…"
     @State private var wired = "Sampling…"
+    @State private var launchAgentAudit = SharedLaunchAgent.audit()
+    @State private var hdmiFindings: [LegacyHDMIFinding] = []
+    @State private var duplicateFonts: [DuplicateFontEntry] = []
+    @State private var confirmTrashFonts = false
+    @State private var confirmTrashUserPlist = false
+    @State private var accessibilityState = DisplayAccessibilityState.readCurrent()
     @Environment(\.controlActiveState) private var activeState
     var body: some View {
         DisplayStatusWidget(model: model, controls: controls)
+        if !launchAgentAudit.warnings.isEmpty {
+            DesignSection("LaunchAgent & login policy") {
+                ForEach(launchAgentAudit.warnings, id: \.self) { warning in
+                    DesignWarning(text: warning)
+                }
+                HStack(spacing: 10) {
+                    if launchAgentAudit.hasDuplicatePlists {
+                        Button("Move duplicate user plist to Trash…") {
+                            confirmTrashUserPlist = true
+                        }
+                    }
+                    if launchAgentAudit.requiresBTMApproval {
+                        Button("Open Login Items & Extensions…") {
+                            SMAppService.openSystemSettingsLoginItems()
+                        }
+                    }
+                }
+            }
+            .confirmationDialog(
+                "Move duplicate user LaunchAgent to Trash?",
+                isPresented: $confirmTrashUserPlist,
+                titleVisibility: .visible
+            ) {
+                Button("Move to Trash", role: .destructive) {
+                    do {
+                        _ = try SharedLaunchAgent.trashDuplicateUserPlist()
+                        launchAgentAudit = SharedLaunchAgent.audit()
+                        model.report("Moved duplicate user LaunchAgent to Trash.")
+                    } catch {
+                        model.report(error.localizedDescription)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Removes ~/Library/LaunchAgents/\(SharedLaunchAgent.label).plist because the global LaunchAgent is already installed.")
+            }
+        }
         DesignSection("Recommended for this setup") {
             Text(model.recommendation)
             let layout = try? Layout(displays: model.displays, selected: nil)
@@ -102,7 +304,61 @@ struct PreflightView: View {
                 Button("Preview default…") { controls.requestPreset(saved) }.disabled(controls.presetIssue(saved, displays: model.displays) != nil)
             } else if let layout {
                 Button("Preview recommendation…", action: controls.requestRecommendation)
-                    .disabled((try? layout.recommended(displays: model.displays).matches(layout)) == true)
+                    .disabled((try? layout.recommended(
+                        displays: model.displays,
+                        builtInMarkedUnusable: controls.builtInMarkedUnusable,
+                        headlessSafeMode: controls.headlessSafeMode
+                    ).matches(layout)) == true)
+            }
+        }
+        if !hdmiFindings.isEmpty || !duplicateFonts.isEmpty || accessibilityState.isNonRetina {
+            DesignSection("Display & upgrade diagnostics") {
+                ForEach(hdmiFindings) { finding in
+                    DesignWarning(text: finding.hint)
+                }
+                if !duplicateFonts.isEmpty {
+                    let samples = duplicateFonts.prefix(5).map(\.filename).joined(separator: ", ")
+                    let extra = duplicateFonts.count > 5 ? " (+\(duplicateFonts.count - 5) more)" : ""
+                    VStack(alignment: .leading, spacing: 8) {
+                        DesignWarning(text: "\(duplicateFonts.count) stale duplicate font(s) differ between ~/Library/Fonts and /Library/Fonts: \(samples)\(extra).")
+                        Button("Move stale user fonts to Trash…") {
+                            confirmTrashFonts = true
+                        }
+                    }
+                }
+                if accessibilityState.isNonRetina {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Non-Retina (1×) primary display accessibility readout")
+                            .font(PaglaDesign.heading)
+                        LabeledContent("Reduce transparency", value: accessibilityState.reduceTransparency ? "On" : "Off")
+                        LabeledContent("Increase contrast", value: accessibilityState.increaseContrast ? "On" : "Off")
+                        LabeledContent("Reduce motion", value: accessibilityState.reduceMotion ? "On" : "Off")
+                        LabeledContent("Disable cursor shake zoom", value: accessibilityState.disableCursorMagnification.map { $0 ? "On" : "Off" } ?? "System default")
+                        LabeledContent("Sidebar/table icon size mode", value: accessibilityState.tableViewDefaultSizeMode.map(String.init) ?? "System default")
+                        LabeledContent("Reduce desktop tinting", value: accessibilityState.reduceDesktopTinting.map { $0 ? "On" : "Off" } ?? "System default")
+                        Button("Accessibility → Display…") {
+                            _ = SystemControl.openAccessibilityDisplaySettings()
+                        }
+                    }
+                }
+            }
+            .confirmationDialog(
+                "Move \(duplicateFonts.count) stale user font(s) to Trash?",
+                isPresented: $confirmTrashFonts,
+                titleVisibility: .visible
+            ) {
+                Button("Move to Trash & Clear Font Cache", role: .destructive) {
+                    let outcome = FontDuplicateChecker.trashUserDuplicates(duplicateFonts, clearUserCache: true)
+                    duplicateFonts = FontDuplicateChecker.scan()
+                    if outcome.errors.isEmpty {
+                        model.report("Moved \(outcome.trashed) stale user font(s) to Trash and cleared the user font cache.")
+                    } else {
+                        model.report("Moved \(outcome.trashed) font(s). Notes: \(outcome.errors.joined(separator: " "))")
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Moves differing duplicate files from ~/Library/Fonts to macOS Trash and runs atsutil databases -removeUser. /Library/Fonts is untouched.")
             }
         }
         DesignSection("Quick settings") {
@@ -143,6 +399,13 @@ struct PreflightView: View {
             }
         }.task(id: activeState) {
             guard activeState != .inactive else { return }
+            launchAgentAudit = SharedLaunchAgent.audit()
+            accessibilityState = DisplayAccessibilityState.readCurrent()
+            let scans = await Task.detached(priority: .utility) {
+                (LegacyHDMIDetector.scan(), FontDuplicateChecker.scan())
+            }.value
+            hdmiFindings = scans.0
+            duplicateFonts = scans.1
             var last: ActivitySample?
             while !Task.isCancelled {
                 let sample = ActivitySample.read()

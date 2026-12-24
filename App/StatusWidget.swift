@@ -72,6 +72,19 @@ struct DisplayStatusWidget: View {
             } else if controls.recovery.protectedDisplay != nil {
                 DesignWarning(text: "Protected display unavailable")
             }
+            if let conflict = controls.recovery.protectedDisplayConflict(
+                in: model.displays,
+                builtInMarkedUnusable: controls.builtInMarkedUnusable
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    DesignWarning(text: conflict.message)
+                    if let target = conflict.suggestedExternal {
+                        Button("Protect \(target.name)") {
+                            controls.protect(target.hardware)
+                        }
+                    }
+                }
+            }
             Picker("Protect a working display", selection: Binding(get: { controls.recovery.protectedDisplay }, set: { controls.protect($0) })) {
                 Text("Use primary for confirmation").tag(Hardware?.none)
                 ForEach(model.displays.filter { !$0.asleep && ($0.active || $0.mirrored) }) { display in

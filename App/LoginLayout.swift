@@ -6,7 +6,18 @@ import ServiceManagement
 enum LoginLayout {
     // Per-account consent is local to this Mac and is never imported with a display profile.
     static let preferenceKey = "useSavedLayoutAtLogin"
+    static let legacyPreferenceKey = "useSanctumLoginLayout"
     static let headlessSafeModeKey = "headlessSafeModeAutoMirror"
+
+    @discardableResult
+    static func migrateLegacyPreferenceIfNeeded(defaults: UserDefaults = .standard) -> String? {
+        guard defaults.object(forKey: preferenceKey) == nil,
+              let legacyBool = defaults.object(forKey: legacyPreferenceKey) as? Bool else {
+            return nil
+        }
+        defaults.set(legacyBool, forKey: preferenceKey)
+        return "Migrated login layout preference (\(legacyPreferenceKey) → \(preferenceKey): \(legacyBool ? "on" : "off"))."
+    }
 
     static var headlessSafeModeEnabled: Bool {
         get { (UserDefaults.standard.object(forKey: headlessSafeModeKey) as? Bool) ?? false }

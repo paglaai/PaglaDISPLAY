@@ -24,13 +24,15 @@ final class Controls: NSObject, ObservableObject {
         didSet {
             DisplayService.builtInMarkedUnusable = builtInMarkedUnusable
             monitor.refreshBlindState()
+            if headlessSafeMode { headlessSafeState.reset() }
         }
     }
     @Published var headlessSafeMode: Bool = LoginLayout.headlessSafeModeEnabled {
         didSet {
+            guard NSClassFromString("XCTestCase") == nil else { return }
             LoginLayout.headlessSafeModeEnabled = headlessSafeMode
             if headlessSafeMode {
-                lastSafeHardwareSet = nil
+                headlessSafeState.reset()
                 enforceHeadlessSafeMode()
             }
         }
@@ -38,7 +40,7 @@ final class Controls: NSObject, ObservableObject {
     var panel: NSPanel?
     var loginTask: Task<Void, Never>?
     var loginTaskID: UUID?
-    var lastSafeHardwareSet: Set<Hardware>?
+    var headlessSafeState = HeadlessSafeState()
 
     init(monitor: Monitor, transaction: DisplayTransaction = DisplayTransaction()) {
         self.monitor = monitor
@@ -83,7 +85,7 @@ final class Controls: NSObject, ObservableObject {
         NotificationCenter.default.addObserver(self, selector: #selector(hotkey(_:)), name: .paglaShortcut, object: nil)
         monitor.onSessionResumed = { [weak self] in
             guard let self else { return }
-            lastSafeHardwareSet = nil
+            headlessSafeState.reset()
             applySharedAccountProfile(automatic: true)
         }
         monitor.onDisplaysSettled = { [weak self] in

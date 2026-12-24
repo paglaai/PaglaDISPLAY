@@ -180,3 +180,109 @@ extension NSScreen {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 }
+
+struct LegacyHDMIFinding: Equatable, Sendable, Identifiable {
+    let pipeName: String
+    let hasHDMILegacyEDID: Bool
+    let ceaShortIDs: [Int]
+    let isOverscanned: Bool?
+    let pixelEncodings: [String]
+    var id: String { "\(pipeName)-\(ceaShortIDs.map(String.init).joined(separator: ","))" }
+
+    var hint: String {
+        let encodingSummary = pixelEncodings.isEmpty ? "unknown encoding" : pixelEncodings.joined(separator: ", ")
+        let ceaNote = ceaShortIDs.isEmpty ? "" : " (CEA-861 VIC \(ceaShortIDs.map(String.init).joined(separator: ", ")))"
+        let overscanNote = isOverscanned == true ? " Overscan is reported on." : ""
+        return "Legacy HDMI EDID detected on \(pipeName)\(ceaNote) — modes include \(encodingSummary).\(overscanNote) macOS may output YCbCr (YPbPr); if forcing RGB on the monitor causes inverted/pink/green colors, set the monitor OSD back to YPbPr and verify 16:9 framing."
+    }
+}
+
+enum LegacyHDMIDetector {
+    private static let maxOutputBytes = 4 * 1024 * 1024
+
+    static func scan() -> [LegacyHDMIFinding] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
+        process.arguments = ["-a", "-r", "-c", "IOMobileFramebuffer"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        do {
+            try process.run()
+        } catch {
+            return []
+        }
+        let handle = pipe.fileHandleForReading
+        var data = Data()
+        while data.count <= maxOutputBytes {
+            let chunk = (try? handle.read(upToCount: min(65_536, maxOutputBytes - data.count + 1))) ?? nil
+            guard let chunk, !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0, !data.isEmpty, data.count <= maxOutputBytes else {
+            return []
+        }
+        return parse(ioregPlistData: data)
+    }
+
+    static func parse(ioregPlistData data: Data) -> [LegacyHDMIFinding] {
+        guard let nodes = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] else {
+            return []
+        }
+        var findings: [LegacyHDMIFinding] = []
+        for (index, node) in nodes.enumerated() {
+            var hasLegacy = false
+            var ceaIDs: Set<Int> = []
+            var overscanned: Bool?
+            var encodingCodes: Set<Int> = []
+
+            func walk(_ value: Any) {
+                if let dict = value as? [String: Any] {
+                    if let legacy = dict["HasHDMILegacyEDID"] as? Bool, legacy {
+                        hasLegacy = true
+                    }
+                    if let cea = dict["CEAShortID"] as? Int {
+                        ceaIDs.insert(cea)
+                    } else if let ceaNumber = dict["CEAShortID"] as? NSNumber {
+                        ceaIDs.insert(ceaNumber.intValue)
+                    }
+                    if overscanned == nil, let over = dict["IsOverscanned"] as? Bool {
+                        overscanned = over
+                    }
+                    if let elements = dict["ColorElements"] as? [[String: Any]] {
+                        for element in elements {
+                            if let enc = element["PixelEncoding"] as? Int {
+                                encodingCodes.insert(enc)
+                            } else if let encNum = element["PixelEncoding"] as? NSNumber {
+                                encodingCodes.insert(encNum.intValue)
+                            }
+                        }
+                    }
+                    for nested in dict.values {
+                        walk(nested)
+                    }
+                } else if let array = value as? [Any] {
+                    for item in array {
+                        walk(item)
+                    }
+                }
+            }
+
+            walk(node)
+            guard hasLegacy || !ceaIDs.isEmpty else { continue }
+            var encodings: [String] = []
+            if encodingCodes.contains(0) { encodings.append("RGB") }
+            if encodingCodes.contains(where: { $0 != 0 }) { encodings.append("YCbCr") }
+            let pipeName = (node["IORegistryEntryName"] as? String) ?? "Display Pipe \(index)"
+            findings.append(LegacyHDMIFinding(
+                pipeName: pipeName,
+                hasHDMILegacyEDID: hasLegacy,
+                ceaShortIDs: ceaIDs.sorted(),
+                isOverscanned: overscanned,
+                pixelEncodings: encodings
+            ))
+        }
+        return findings
+    }
+}

@@ -302,10 +302,40 @@ enum SafeFileIO {
     }
 }
 
+struct ProtectedDisplayConflict: Equatable, Sendable {
+    let protectedHardware: Hardware
+    let protectedName: String
+    let suggestedExternal: Display?
+
+    var message: String {
+        if let suggestedExternal {
+            return "\(protectedName) is set as your protected display while the built-in screen is marked unusable. Repoint protection to \(suggestedExternal.name) so confirmation dialogs stay visible."
+        }
+        return "\(protectedName) is set as your protected display while the built-in screen is marked unusable. Connect an external display to repoint protection."
+    }
+}
+
 struct RecoveryState: Codable {
     var protectedDisplay: Hardware?
     var confirmed: [DisplayPreset] = []
     var lastVisible: SessionSnapshot?
+
+    func protectedDisplayConflict(
+        in displays: [Display],
+        builtInMarkedUnusable: Bool
+    ) -> ProtectedDisplayConflict? {
+        guard builtInMarkedUnusable,
+              let protectedDisplay,
+              let protectedMatch = displays.first(where: { $0.hardware == protectedDisplay }),
+              protectedMatch.builtIn else {
+            return nil
+        }
+        return ProtectedDisplayConflict(
+            protectedHardware: protectedDisplay,
+            protectedName: protectedMatch.name,
+            suggestedExternal: displays.awakeExternalDisplays.first
+        )
+    }
 
     mutating func remember(_ layout: Layout, displays: [Display]? = nil) {
         let entry = DisplayPreset(id: UUID(), name: "Confirmed " + Date.now.formatted(date: .abbreviated, time: .shortened),
