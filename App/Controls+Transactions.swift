@@ -1,24 +1,118 @@
 import SwiftUI
 
+struct HeadlessSafeSignature: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        let hardware: Hardware
+        let mirror: Hardware?
+        let mode: Mode
+        let origin: CGPoint
+    }
+
+    let anchor: Hardware
+    let entries: [Entry]
+
+    init(_ layout: Layout) {
+        self.anchor = layout.anchor
+        self.entries = layout.placements
+            .map { Entry(hardware: $0.hardware, mirror: $0.mirror, mode: $0.mode, origin: $0.origin) }
+            .sorted { $0.hardware.sortKey < $1.hardware.sortKey }
+    }
+}
+
+struct HeadlessSafeState: Sendable {
+    static let maxFailuresPerSignature = 3
+
+    private(set) var lastSafeSignature: HeadlessSafeSignature?
+    private(set) var lastAttemptedSignature: HeadlessSafeSignature?
+    private(set) var consecutiveFailures = 0
+    private(set) var nextRetryAfter: ContinuousClock.Instant?
+
+    mutating func reset() {
+        lastSafeSignature = nil
+        lastAttemptedSignature = nil
+        consecutiveFailures = 0
+        nextRetryAfter = nil
+    }
+
+    func shouldEvaluate(observed: HeadlessSafeSignature, now: ContinuousClock.Instant) -> Bool {
+        if observed == lastSafeSignature { return false }
+        if observed == lastAttemptedSignature {
+            if consecutiveFailures >= Self.maxFailuresPerSignature { return false }
+            if let nextRetryAfter, now < nextRetryAfter { return false }
+        }
+        return true
+    }
+
+    mutating func recordSafe(_ signature: HeadlessSafeSignature) {
+        lastSafeSignature = signature
+        lastAttemptedSignature = nil
+        consecutiveFailures = 0
+        nextRetryAfter = nil
+    }
+
+    mutating func recordFailure(for observed: HeadlessSafeSignature, now: ContinuousClock.Instant) {
+        if lastAttemptedSignature == observed {
+            consecutiveFailures += 1
+        } else {
+            lastAttemptedSignature = observed
+            consecutiveFailures = 1
+        }
+        let backoffSeconds = min(60, 2 << min(consecutiveFailures, 5))
+        nextRetryAfter = now.advanced(by: .seconds(backoffSeconds))
+    }
+}
+
 extension Controls {
     func enforceHeadlessSafeMode() {
-        guard headlessSafeMode, !busy, transaction.preview == nil, LoginLayout.foregroundSession else { return }
+        // Never mutate the host's live Quartz display configuration while running unit tests.
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        enforceHeadlessSafeMode(
+            inventory: DisplayService.inventory,
+            apply: { desired, before in try self.transaction.applyDirectly(desired, from: before) },
+            foregroundCheck: { LoginLayout.foregroundSession },
+            now: { .now }
+        )
+    }
+
+    func enforceHeadlessSafeMode(
+        inventory: () throws -> [Display],
+        apply: (Layout, Layout) throws -> Void,
+        foregroundCheck: () -> Bool,
+        now: () -> ContinuousClock.Instant
+    ) {
+        guard headlessSafeMode, !busy, transaction.preview == nil, foregroundCheck() else { return }
+        let timestamp = now()
+        var observedSignature: HeadlessSafeSignature?
         do {
-            let live = try DisplayService.inventory()
-            let currentSet = Set(live.map(\.hardware))
-            guard currentSet != lastSafeHardwareSet else { return }
-            guard let desired = try Layout.headlessMirror(displays: live) else {
-                lastSafeHardwareSet = currentSet
+            let live = try inventory()
+            let before = try Layout(displays: live, selected: nil)
+            let observed = HeadlessSafeSignature(before)
+            observedSignature = observed
+            guard headlessSafeState.shouldEvaluate(observed: observed, now: timestamp) else { return }
+            guard let desired = try Layout.headlessMirror(
+                displays: live,
+                preferredDisplay: profile.selected,
+                preferredMode: profile.mode
+            ) else {
+                headlessSafeState.recordSafe(observed)
                 return
             }
-            let before = try Layout(displays: live, selected: nil)
-            try transaction.applyDirectly(desired, from: before)
-            lastSafeHardwareSet = currentSet
-            let targetName = live.first(where: { $0.hardware == desired.anchor })?.name ?? "external display"
+            try apply(desired, before)
+            let updatedLive = (try? inventory()) ?? live
+            let updatedLayout = (try? Layout(displays: updatedLive, selected: nil)) ?? desired
+            headlessSafeState.recordSafe(HeadlessSafeSignature(updatedLayout))
+            let targetName = updatedLive.first(where: { $0.hardware == desired.anchor })?.name ?? "external display"
             monitor.refresh()
             monitor.record("Headless safe mode mirrored built-in screen to \(targetName).")
             monitor.report("Headless safe mode: mirrored to \(targetName).")
         } catch {
+            if let observedSignature {
+                headlessSafeState.recordFailure(for: observedSignature, now: timestamp)
+                if headlessSafeState.consecutiveFailures >= HeadlessSafeState.maxFailuresPerSignature {
+                    monitor.record("Headless safe mode paused after \(HeadlessSafeState.maxFailuresPerSignature) failed attempts for this topology.")
+                    return
+                }
+            }
             monitor.record("Headless safe mode skipped: \(error.localizedDescription)")
         }
     }
@@ -77,10 +171,19 @@ extension Controls {
                           let targetDisplay = live.first(where: { $0.hardware == preferredDisplay && !$0.asleep && ($0.active || $0.mirrored) }) {
                     let anchored = try Layout(displays: live, selected: targetDisplay.hardware)
                     desired = try anchored.target(.preferred, displays: live, mode: sharedProfile.preferredMode, previous: nil)
-                } else if self.headlessSafeMode, let safe = try Layout.headlessMirror(displays: live) {
+                } else if self.headlessSafeMode,
+                          let safe = try Layout.headlessMirror(
+                              displays: live,
+                              preferredDisplay: sharedProfile?.preferredDisplay ?? self.profile.selected,
+                              preferredMode: sharedProfile?.preferredMode ?? self.profile.mode
+                          ) {
                     desired = safe
                 } else {
-                    desired = try before.recommended(displays: live)
+                    desired = try before.recommended(
+                        displays: live,
+                        builtInMarkedUnusable: self.builtInMarkedUnusable,
+                        headlessSafeMode: self.headlessSafeMode
+                    )
                 }
                 let name = preset?.name ?? (self.headlessSafeMode ? "Headless safe mode" : "Detected desktop")
                 if desired.matches(before) {
@@ -197,7 +300,11 @@ extension Controls {
         review("recommended layout") {
             let displays = try DisplayService.inventory()
             let before = try Layout(displays: displays, selected: nil)
-            return (before, try before.recommended(displays: displays))
+            return (before, try before.recommended(
+                displays: displays,
+                builtInMarkedUnusable: builtInMarkedUnusable,
+                headlessSafeMode: headlessSafeMode
+            ))
         }
     }
 

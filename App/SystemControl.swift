@@ -169,6 +169,14 @@ enum SystemControl {
     }
 
     @discardableResult
+    static func openAccessibilityDisplaySettings() -> Bool {
+        openSettingsPane([
+            "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Seeing_Display",
+            "x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Display"
+        ])
+    }
+
+    @discardableResult
     static func openAccessibilityPrivacySettings() -> Bool {
         openSettingsPane([
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"

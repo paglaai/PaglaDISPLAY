@@ -152,6 +152,19 @@ private struct DisplayInventory: View {
     @ObservedObject var controls: Controls
     var body: some View {
         DesignSection("Connected displays") {
+            if let conflict = controls.recovery.protectedDisplayConflict(
+                in: model.displays,
+                builtInMarkedUnusable: controls.builtInMarkedUnusable
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    DesignWarning(text: conflict.message)
+                    if let target = conflict.suggestedExternal {
+                        Button("Protect \(target.name)") {
+                            controls.protect(target.hardware)
+                        }
+                    }
+                }
+            }
             if model.displays.isEmpty { Text(model.readError ?? "No online displays detected.") }
             ForEach(model.displays) { d in
                 VStack(alignment: .leading, spacing: 8) {

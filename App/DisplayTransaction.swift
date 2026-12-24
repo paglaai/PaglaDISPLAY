@@ -111,7 +111,52 @@ struct Layout: Equatable {
         }
     }
 
-    func recommended(displays: [Display], protected: Hardware? = nil) throws -> Layout {
+    func recommended(
+        displays: [Display],
+        protected: Hardware? = nil,
+        builtInMarkedUnusable: Bool = false,
+        headlessSafeMode: Bool = false
+    ) throws -> Layout {
+        let preferExternal = builtInMarkedUnusable || headlessSafeMode
+        if preferExternal {
+            let awakeExternals = displays.filter { d in
+                !d.builtIn && !d.asleep && placements.contains { $0.hardware == d.hardware }
+            }
+            if !awakeExternals.isEmpty {
+                let protectedExternal = protected.flatMap { hw in awakeExternals.first { $0.hardware == hw } }
+                let target = protectedExternal ?? awakeExternals.first(where: \.primary) ?? awakeExternals[0]
+                guard let targetPlacement = placements.first(where: { $0.hardware == target.hardware }) else {
+                    throw DisplayIssue("The requested primary display is unavailable.")
+                }
+                var next = self
+                for i in next.placements.indices {
+                    let old = placements[i]
+                    let isBuiltIn = displays.first(where: { $0.hardware == old.hardware })?.builtIn == true
+                    if old.hardware == target.hardware {
+                        next.placements[i].origin = .zero
+                        next.placements[i].mirror = nil
+                    } else if isBuiltIn || old.mirror != nil {
+                        next.placements[i].origin = .zero
+                        next.placements[i].mirror = target.hardware
+                    } else {
+                        next.placements[i].origin = CGPoint(
+                            x: old.origin.x - targetPlacement.origin.x,
+                            y: old.origin.y - targetPlacement.origin.y
+                        )
+                    }
+                }
+                var right = next.placements
+                    .filter { $0.mirror == nil }
+                    .map { $0.origin.x + CGFloat($0.mode.width) }
+                    .max() ?? 0
+                for i in next.placements.indices where next.placements[i].hardware != target.hardware && next.placements[i].mirror == nil && next.placements[i].origin == .zero {
+                    next.placements[i].origin = CGPoint(x: right, y: 0)
+                    right += CGFloat(next.placements[i].mode.width)
+                }
+                try next.validateModes(displays)
+                return next
+            }
+        }
         guard let protected else { return try target(.preferred, displays: displays, mode: nil, previous: nil) }
         guard let protectedDisplay = displays.first(where: { $0.hardware == protected && !$0.asleep }),
               let protectedIndex = placements.firstIndex(where: { $0.hardware == protectedDisplay.hardware }) else {
@@ -145,7 +190,36 @@ struct Layout: Equatable {
         return next
     }
 
-    static func headlessMirror(displays: [Display]) throws -> Layout? {
+    static func preferredExternalMode(for display: Display, pinnedMode: Mode? = nil) -> Mode? {
+        if let pinnedMode, display.modes.contains(pinnedMode) {
+            return pinnedMode
+        }
+        guard !display.modes.isEmpty else {
+            return display.mode
+        }
+        return display.modes.max { lhs, rhs in
+            // Prefer true 1:1 native modes over scaled/virtual HiDPI framebuffers (e.g. virtual 3840×2160 on a 1080p panel).
+            let lhsNative = lhs.width == lhs.pixelsWide && lhs.height == lhs.pixelsHigh
+            let rhsNative = rhs.width == rhs.pixelsWide && rhs.height == rhs.pixelsHigh
+            if lhsNative != rhsNative { return !lhsNative && rhsNative }
+            let lhsPixels = lhs.pixelsWide * lhs.pixelsHigh
+            let rhsPixels = rhs.pixelsWide * rhs.pixelsHigh
+            if lhsPixels != rhsPixels { return lhsPixels < rhsPixels }
+            let lhsHz = lhs.hz.isFinite ? lhs.hz : 0
+            let rhsHz = rhs.hz.isFinite ? rhs.hz : 0
+            if abs(lhsHz - rhsHz) > 0.05 { return lhsHz < rhsHz }
+            let lhsArea = lhs.width * lhs.height
+            let rhsArea = rhs.width * rhs.height
+            if lhsArea != rhsArea { return lhsArea < rhsArea }
+            return lhs.id > rhs.id
+        }
+    }
+
+    static func headlessMirror(
+        displays: [Display],
+        preferredDisplay: Hardware? = nil,
+        preferredMode: Mode? = nil
+    ) throws -> Layout? {
         let current = try Layout(displays: displays, selected: nil)
         let externals = displays.filter { !$0.builtIn && !$0.asleep && ($0.active || $0.mirrored) }
         guard let builtIn = displays.first(where: { $0.builtIn && !$0.asleep }),
@@ -156,6 +230,11 @@ struct Layout: Equatable {
         }
 
         var next = try Layout(displays: displays, selected: target.hardware)
+        let pinned = (preferredDisplay == nil || preferredDisplay == target.hardware) ? preferredMode : nil
+        if let targetIndex = next.placements.firstIndex(where: { $0.hardware == target.hardware }),
+           let chosenMode = preferredExternalMode(for: target, pinnedMode: pinned) {
+            next.placements[targetIndex].mode = chosenMode
+        }
         var right = CGFloat(next.placements[0].mode.width)
         for i in next.placements.indices {
             let hardware = next.placements[i].hardware

@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 import ImageIO
+import ServiceManagement
 import UniformTypeIdentifiers
 
 struct SharedAccountProfile: Codable, Equatable, Sendable {
@@ -128,8 +129,8 @@ struct SharedProfileStore: Sendable {
         }
     }
 
-    static func validateAncestorDirectories(of url: URL) throws {
-        try SafeFileIO.validateAncestorDirectories(of: url, allowMissingTrailingComponents: false)
+    static func validateAncestorDirectories(of url: URL, allowMissingTrailingComponents: Bool = false) throws {
+        try SafeFileIO.validateAncestorDirectories(of: url, allowMissingTrailingComponents: allowMissingTrailingComponents)
     }
 
     private final class FDStreamContext {
@@ -434,6 +435,74 @@ enum SharedLaunchAgent {
         var st = stat()
         guard Darwin.lstat(url.path, &st) == 0 else { return false }
         return (st.st_mode & S_IFMT) == S_IFREG
+    }
+
+    struct Audit: Equatable, Sendable {
+        let globalPlistPresent: Bool
+        let userPlistPresent: Bool
+        let loginItemStatus: SMAppService.Status
+        let globalPlistURL: URL
+        let userPlistURL: URL
+
+        var hasDuplicatePlists: Bool { globalPlistPresent && userPlistPresent }
+        var requiresBTMApproval: Bool { loginItemStatus == .requiresApproval }
+
+        var warnings: [String] {
+            var items: [String] = []
+            if hasDuplicatePlists {
+                items.append("Duplicate LaunchAgents detected: both \(globalPlistURL.path) and \(userPlistURL.path) exist. Move the duplicate user plist to Trash so launchd only manages one agent.")
+            }
+            if requiresBTMApproval {
+                items.append("Background Task Management requires approval (policy error 0xa1 blocks launchd from spawning PaglaDISPLAY at login). Approve PaglaDISPLAY in System Settings → General → Login Items & Extensions.")
+            }
+            return items
+        }
+    }
+
+    static func audit(
+        globalPlistURL: URL = globalPlistURL,
+        userPlistURL: URL = userPlistURL,
+        loginItemStatus: SMAppService.Status = SMAppService.mainApp.status
+    ) -> Audit {
+        Audit(
+            globalPlistPresent: isInstalled(at: globalPlistURL),
+            userPlistPresent: isInstalled(at: userPlistURL),
+            loginItemStatus: loginItemStatus,
+            globalPlistURL: globalPlistURL,
+            userPlistURL: userPlistURL
+        )
+    }
+
+    @discardableResult
+    static func trashDuplicateUserPlist(
+        userPlistURL: URL = userPlistURL,
+        globalPlistURL: URL = globalPlistURL
+    ) throws -> URL? {
+        guard isInstalled(at: globalPlistURL) else {
+            throw DisplayIssue("Global LaunchAgent is not installed; refusing to remove user LaunchAgent.")
+        }
+        try SafeFileIO.validateAncestorDirectories(of: userPlistURL, allowMissingTrailingComponents: true)
+        let fd = Darwin.open(userPlistURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        if fd < 0 {
+            if errno == ENOENT { return nil }
+            if errno == ELOOP { throw DisplayIssue("Refusing to remove symbolic link LaunchAgent.") }
+            throw DisplayIssue("Could not open user LaunchAgent (\(String(cString: strerror(errno)))).")
+        }
+        defer { Darwin.close(fd) }
+        var fdStat = stat()
+        guard Darwin.fstat(fd, &fdStat) == 0, (fdStat.st_mode & S_IFMT) == S_IFREG else {
+            throw DisplayIssue("Refusing to remove non-regular LaunchAgent file.")
+        }
+        try SafeFileIO.verifyTrustedOwnershipAndPermissions(stat: fdStat, label: userPlistURL.lastPathComponent)
+        var pathStat = stat()
+        guard Darwin.lstat(userPlistURL.path, &pathStat) == 0,
+              pathStat.st_dev == fdStat.st_dev,
+              pathStat.st_ino == fdStat.st_ino else {
+            throw DisplayIssue("Refusing to remove a changed LaunchAgent file.")
+        }
+        var trashedURL: NSURL?
+        try FileManager.default.trashItem(at: userPlistURL, resultingItemURL: &trashedURL)
+        return trashedURL as URL?
     }
 
     @discardableResult
