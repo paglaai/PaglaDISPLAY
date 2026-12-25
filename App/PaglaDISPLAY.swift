@@ -69,11 +69,22 @@ enum EntryPoint {
 struct PaglaDisplayApp: App {
     init() { PaglaDesign.registerFonts() }
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
+
+    private var menuBarSymbol: String {
+        if delegate.model.blindState.isBlind { return "eye.slash" }
+        if delegate.model.displays.contains(where: \.mirrored) { return "rectangle.on.rectangle" }
+        return "display.2"
+    }
+
     var body: some Scene {
-        MenuBarExtra("PaglaDISPLAY", systemImage: "display.2") {
+        MenuBarExtra("PaglaDISPLAY", systemImage: menuBarSymbol) {
             StatusMenu(model: delegate.model, controls: delegate.controls)
         }
-        Settings { SettingsPanel(model: delegate.model, controls: delegate.controls) }
+        .menuBarExtraStyle(.window)
+        Settings {
+            SettingsPanel(model: delegate.model, controls: delegate.controls)
+        }
+        .windowToolbarStyle(.unified)
     }
 }
 
@@ -105,56 +116,235 @@ struct StatusMenu: View {
     @ObservedObject var model: Monitor
     @ObservedObject var controls: Controls
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.dismiss) private var dismiss
+    @State private var appearance = SystemControl.currentAppearance()
+
     var body: some View {
-        Text("\(model.displays.activeDisplays.count) active · \(model.displays.count) online")
-        if model.blindState.isBlind {
-            Text("Blind baseline: \(model.blindState.reason)")
-        }
-        ForEach(model.displays) { display in
-            Text("\(display.name)\(display.primary ? " · Primary" : "")")
-            Text("\(display.mode?.summary ?? "Mode unavailable") · Mirror \(display.mirrored ? "on" : "off")")
-        }
-        if let date = model.changed { Text("Last observed \(date.formatted(date: .omitted, time: .standard))") }
-        if let error = model.readError { Text(error) }
-        if let message = model.message { Text(message) }
-        Divider()
-        Toggle("Headless safe mode (auto-mirror)", isOn: $controls.headlessSafeMode)
-        PresentationMenu(report: model.report)
-        Menu("Workspace & Appearance") {
-            Button("Gather off-screen windows") {
-                do {
-                    let report = try WorkspaceManager.gatherOffScreenWindows(promptIfNeeded: true, builtInMarkedUnusable: controls.builtInMarkedUnusable)
-                    model.report(report.message)
-                } catch { model.report(error.localizedDescription) }
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            if model.blindState.isBlind {
+                DesignWarning(text: model.blindState.reason)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(PaglaDesign.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            Button("Tile front window Left") { tileWindow(.leftHalf) }
-            Button("Tile front window Right") { tileWindow(.rightHalf) }
-            Button("Tile front window Full") { tileWindow(.fullScreen) }
+            displaysList
             Divider()
-            Button("Appearance: Light") { setTheme(.light) }
-            Button("Appearance: Dark") { setTheme(.dark) }
-            Button("Appearance: Auto") { setTheme(.system) }
-        }
-        if !controls.airPlayLibrary.targets.isEmpty {
-            Menu("Connect Wireless / AirPlay") {
-                ForEach(controls.airPlayLibrary.targets) { target in
-                    Button(target.name) {
-                        Task { await controls.connectAirPlayTarget(named: target.name) }
+            quickControls
+            Divider()
+            workspaceRow
+            if !controls.airPlayLibrary.targets.isEmpty || (model.reconnected && !controls.presets.items.isEmpty) {
+                Divider()
+                HStack(spacing: 8) {
+                    if !controls.airPlayLibrary.targets.isEmpty {
+                        Menu {
+                            ForEach(controls.airPlayLibrary.targets) { target in
+                                Button(target.name) {
+                                    dismiss()
+                                    Task { await controls.connectAirPlayTarget(named: target.name) }
+                                }
+                            }
+                        } label: {
+                            Label("AirPlay", systemImage: "airplayvideo")
+                        }
+                    }
+                    if model.reconnected && !controls.presets.items.isEmpty {
+                        Menu {
+                            ReconnectRows(model: model, controls: controls)
+                        } label: {
+                            Label("Presets", systemImage: "square.stack")
+                        }
                     }
                 }
+                .controlSize(.small)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                PresentationMenu(report: model.report)
+            }
+            .font(PaglaDesign.small)
+            .controlSize(.small)
+            if let error = model.readError {
+                DesignWarning(text: error)
+            } else if let message = model.message {
+                Text(message)
+                    .font(PaglaDesign.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Divider()
+            footer
+        }
+        .padding(14)
+        .frame(width: 344)
+        .font(PaglaDesign.body)
+        .onAppear { appearance = SystemControl.currentAppearance() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("PaglaDISPLAY")
+                .font(PaglaDesign.heading)
+            Spacer()
+            DesignStatusBadge(
+                text: model.blindState.isBlind
+                    ? "Blind"
+                    : "\(model.displays.activeDisplays.count) active",
+                color: model.blindState.isBlind ? PaglaDesign.warning : PaglaDesign.success
+            )
+            Button {
+                model.refresh()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(.borderless)
+            .help("Refresh displays (⌘R)")
+            .accessibilityLabel("Refresh displays")
+        }
+    }
+
+    private var displaysList: some View {
+        VStack(spacing: 6) {
+            ForEach(model.displays) { display in
+                HStack(spacing: 10) {
+                    Image(systemName: display.builtIn ? "laptopcomputer" : "display")
+                        .font(.system(size: 18, weight: .light))
+                        .foregroundStyle(display.asleep ? .tertiary : .primary)
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(display.name)
+                                .font(PaglaDesign.small.weight(.medium))
+                                .lineLimit(1)
+                            if display.primary {
+                                DesignStatusBadge(text: "Primary", color: PaglaDesign.accent)
+                            } else if display.mirrorSource != 0 {
+                                DesignStatusBadge(text: "Mirror", color: PaglaDesign.info)
+                            } else if display.asleep {
+                                DesignStatusBadge(text: "Asleep", color: PaglaDesign.muted)
+                            }
+                        }
+                        Text(display.mode?.summary ?? "Mode unavailable")
+                            .font(PaglaDesign.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            if model.displays.isEmpty {
+                Text("No online displays detected.")
+                    .font(PaglaDesign.small)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        if model.reconnected && !controls.presets.items.isEmpty {
-            Menu("Presets after reconnect") { ReconnectRows(model: model, controls: controls) }
+    }
+
+    private var quickControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $controls.headlessSafeMode) {
+                Text("Headless safe mode")
+                    .font(PaglaDesign.small)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                actionButton(.preferred, label: "Set Primary", symbol: "star")
+                actionButton(.mirror, label: "Mirror", symbol: "rectangle.on.rectangle")
+                actionButton(.recover, label: "Recover", symbol: "arrow.uturn.backward.circle")
+                actionButton(.restore, label: "Undo", symbol: "arrow.uturn.backward")
+            }
         }
-        ForEach(Action.allCases) { action in
-            Button(action.title) { controls.request(action) }.disabled(controls.unavailable(action) != nil)
+    }
+
+    private func actionButton(_ action: Action, label: String, symbol: String) -> some View {
+        let disabledReason = controls.unavailable(action)
+        return Button {
+            dismiss()
+            controls.request(action)
+        } label: {
+            Label(label, systemImage: symbol)
+                .font(PaglaDesign.caption.weight(.medium))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 3)
         }
-        Divider()
-        Button("Settings…") { NSApp.activate(); openSettings() }
-        Button("Refresh", action: model.refresh)
-        Divider()
-        Button("Quit PaglaDISPLAY") { NSApp.terminate(nil) }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(disabledReason != nil)
+        .help(disabledReason ?? action.title)
+    }
+
+    private var workspaceRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Button {
+                    do {
+                        let report = try WorkspaceManager.gatherOffScreenWindows(
+                            promptIfNeeded: true,
+                            builtInMarkedUnusable: controls.builtInMarkedUnusable
+                        )
+                        model.report(report.message)
+                    } catch { model.report(error.localizedDescription) }
+                } label: {
+                    Label("Gather", systemImage: "macwindow.on.rectangle")
+                        .font(PaglaDesign.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Spacer()
+                Button("Left") { tileWindow(.leftHalf) }
+                    .controlSize(.small)
+                Button("Right") { tileWindow(.rightHalf) }
+                    .controlSize(.small)
+                Button("Full") { tileWindow(.fullScreen) }
+                    .controlSize(.small)
+            }
+            Picker("Appearance", selection: Binding(
+                get: { appearance },
+                set: { next in
+                    appearance = next
+                    setTheme(next)
+                }
+            )) {
+                ForEach(SystemAppearancePreference.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+        }
+    }
+
+    private var footer: some View {
+        HStack {
+            Button {
+                dismiss()
+                NSApp.activate()
+                openSettings()
+            } label: {
+                Label("Settings…", systemImage: "gearshape")
+                    .font(PaglaDesign.small)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(",", modifiers: .command)
+            Spacer()
+            Button {
+                NSApp.terminate(nil)
+            } label: {
+                Text("Quit")
+                    .font(PaglaDesign.small)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut("q", modifiers: .command)
+        }
     }
 
     private func tileWindow(_ layout: WorkspaceTileLayout) {
@@ -166,6 +356,9 @@ struct StatusMenu: View {
 
     private func setTheme(_ preference: SystemAppearancePreference) {
         let result = SystemControl.applyAppearance(preference)
-        if !result.succeeded { model.report(result.message) }
+        if !result.succeeded {
+            appearance = SystemControl.currentAppearance()
+            model.report(result.message)
+        }
     }
 }

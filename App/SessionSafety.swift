@@ -6,6 +6,10 @@ extension Monitor {
         do {
             let current = try Layout(displays: displays, selected: nil)
             if current.placements.count == 1 { return "Keep the current supported mode on the only participating display." }
+            if (DisplayService.builtInMarkedUnusable || LoginLayout.headlessSafeModeEnabled),
+               displays.hasAwakeExternalDisplay {
+                return "Keep the external display as primary at its native 1:1 mode and mirror the unusable built-in screen onto it."
+            }
             return "Keep the current primary and each monitor’s supported mode. Use an extended desktop for the connected screens."
         } catch { return readError ?? error.localizedDescription }
     }

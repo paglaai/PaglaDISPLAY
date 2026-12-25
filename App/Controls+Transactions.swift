@@ -376,9 +376,22 @@ extension Controls {
     private func presentConfirmation(deadline: ContinuousClock.Instant, screen: NSScreen) {
         let confirmation = Confirmation(deadline: deadline, keep: { [weak self] in self?.transaction.confirm() },
                                         revert: { [weak self] in self?.transaction.revert(reason: "Reverted by user.") })
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 385, height: 165), styleMask: [.titled],
-                        backing: .buffered, defer: false)
+        let p = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 164),
+            styleMask: [.titled, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
         p.title = "PaglaDISPLAY"
+        p.titleVisibility = .hidden
+        p.titlebarAppearsTransparent = true
+        p.isMovableByWindowBackground = true
+        p.hasShadow = true
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        for buttonType in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            p.standardWindowButton(buttonType)?.isHidden = true
+        }
         p.contentView = NSHostingView(rootView: confirmation)
         p.isFloatingPanel = true
         p.level = .floating

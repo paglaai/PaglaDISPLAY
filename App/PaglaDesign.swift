@@ -64,13 +64,27 @@ struct DesignSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(PaglaDesign.heading).accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 16) { content }
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(PaglaDesign.heading)
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 14) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
-                .background(PaglaDesign.surface, in: RoundedRectangle(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(contrast == .increased ? PaglaDesign.muted : PaglaDesign.border) }
+                .background {
+                    if contrast == .increased {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(PaglaDesign.surface)
+                    } else {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(.regularMaterial)
+                    }
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(contrast == .increased ? PaglaDesign.muted : PaglaDesign.border, lineWidth: contrast == .increased ? 1 : 0.75)
+                }
                 .labeledContentStyle(SettingsRowStyle())
         }
     }
@@ -92,7 +106,7 @@ struct DesignWarning: View {
         Label {
             Text(text).font(PaglaDesign.small)
         } icon: {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(PaglaDesign.warning)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(PaglaDesign.warning)
         }
     }
 }
@@ -101,13 +115,13 @@ struct DesignStatusBadge: View {
     let text: String
     let color: Color
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
-            Text(text).font(PaglaDesign.caption).foregroundStyle(PaglaDesign.ink)
+            Text(text).font(PaglaDesign.caption).foregroundStyle(.primary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(PaglaDesign.paper, in: Capsule())
-        .overlay { Capsule().strokeBorder(PaglaDesign.border) }
+        .background(.quaternary.opacity(0.6), in: Capsule())
+        .overlay { Capsule().strokeBorder(PaglaDesign.border, lineWidth: 0.75) }
     }
 }

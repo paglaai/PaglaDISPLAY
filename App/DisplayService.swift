@@ -206,7 +206,7 @@ enum LegacyHDMIDetector {
         process.arguments = ["-a", "-r", "-c", "IOMobileFramebuffer"]
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
@@ -214,13 +214,20 @@ enum LegacyHDMIDetector {
         }
         let handle = pipe.fileHandleForReading
         var data = Data()
+        var exceeded = false
         while data.count <= maxOutputBytes {
             let chunk = (try? handle.read(upToCount: min(65_536, maxOutputBytes - data.count + 1))) ?? nil
             guard let chunk, !chunk.isEmpty else { break }
             data.append(chunk)
+            if data.count > maxOutputBytes {
+                exceeded = true
+                process.terminate()
+                break
+            }
         }
+        try? handle.close()
         process.waitUntilExit()
-        guard process.terminationStatus == 0, !data.isEmpty, data.count <= maxOutputBytes else {
+        guard !exceeded, process.terminationStatus == 0, !data.isEmpty else {
             return []
         }
         return parse(ioregPlistData: data)

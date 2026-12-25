@@ -180,8 +180,8 @@ enum FontDuplicateChecker {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/atsutil")
             process.arguments = ["databases", "-removeUser"]
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
             do {
                 try process.run()
                 process.waitUntilExit()

@@ -155,15 +155,44 @@ final class Controls: NSObject, ObservableObject {
 struct Confirmation: View {
     let deadline: ContinuousClock.Instant
     let keep, revert: () -> Void
+    private let totalSeconds: Double = 15
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Is your desktop visible?").font(PaglaDesign.wordmark)
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                let remaining = max(0, ContinuousClock.now.duration(to: deadline).components.seconds + 1)
-                Text("Reverting in \(remaining) seconds").monospacedDigit()
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            let duration = ContinuousClock.now.duration(to: deadline)
+            let remainingDouble = max(0, min(totalSeconds, Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18))
+            let remainingSeconds = Int(ceil(remainingDouble))
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Image(systemName: "display.trianglebadge.exclamationmark")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(PaglaDesign.accent)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep this display layout?")
+                            .font(PaglaDesign.heading)
+                        Text("Reverting automatically in \(remainingSeconds) s")
+                            .font(PaglaDesign.small)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                ProgressView(value: remainingDouble, total: totalSeconds)
+                    .tint(remainingSeconds <= 5 ? PaglaDesign.warning : PaglaDesign.accent)
+                HStack {
+                    Spacer()
+                    Button("Revert Now", action: revert)
+                        .keyboardShortcut(.cancelAction)
+                    Button("Keep Layout", action: keep)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
-            HStack { Button("Revert now", action: revert); Button("Keep layout", action: keep).buttonStyle(.borderedProminent).tint(PaglaDesign.ink).foregroundStyle(PaglaDesign.paper) }
-        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .font(PaglaDesign.body).foregroundStyle(PaglaDesign.ink).background(PaglaDesign.paper)
+            .padding(22)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .font(PaglaDesign.body)
+            .background(.regularMaterial)
+        }
     }
 }
