@@ -253,6 +253,7 @@ struct PreflightView: View {
     @State private var launchAgentAudit = SharedLaunchAgent.audit()
     @State private var hdmiFindings: [LegacyHDMIFinding] = []
     @State private var duplicateFonts: [DuplicateFontEntry] = []
+    @State private var didScanDiagnostics = false
     @State private var confirmTrashFonts = false
     @State private var confirmTrashUserPlist = false
     @State private var accessibilityState = DisplayAccessibilityState.readCurrent()
@@ -401,11 +402,15 @@ struct PreflightView: View {
             guard activeState != .inactive else { return }
             launchAgentAudit = SharedLaunchAgent.audit()
             accessibilityState = DisplayAccessibilityState.readCurrent()
-            let scans = await Task.detached(priority: .utility) {
-                (LegacyHDMIDetector.scan(), FontDuplicateChecker.scan())
-            }.value
-            hdmiFindings = scans.0
-            duplicateFonts = scans.1
+            if !didScanDiagnostics {
+                let scans = await Task.detached(priority: .utility) {
+                    (LegacyHDMIDetector.scan(), FontDuplicateChecker.scan())
+                }.value
+                guard !Task.isCancelled else { return }
+                hdmiFindings = scans.0
+                duplicateFonts = scans.1
+                didScanDiagnostics = true
+            }
             var last: ActivitySample?
             while !Task.isCancelled {
                 let sample = ActivitySample.read()

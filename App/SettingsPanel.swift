@@ -142,7 +142,6 @@ struct SettingsPanel: View {
                 .frame(maxWidth: 780, alignment: .leading)
                 .padding(24)
             }
-            .id(activePage)
             .disabled(controls.busy)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let message = model.message {

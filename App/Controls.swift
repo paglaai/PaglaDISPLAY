@@ -155,6 +155,56 @@ final class Controls: NSObject, ObservableObject {
 struct Confirmation: View {
     let deadline: ContinuousClock.Instant
     let keep, revert: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: "display.trianglebadge.exclamationmark")
+                    .font(.system(size: 26, weight: .light))
+                    .foregroundStyle(PaglaDesign.accent)
+                    .accessibilityHidden(true)
+                ConfirmationCountdown(deadline: deadline)
+                Spacer()
+            }
+            ConfirmationProgress(deadline: deadline)
+            HStack {
+                Spacer()
+                Button("Revert Now", action: revert)
+                    .keyboardShortcut(.cancelAction)
+                Button("Keep Layout", action: keep)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .font(PaglaDesign.body)
+        .background(.regularMaterial)
+    }
+}
+
+private struct ConfirmationCountdown: View {
+    let deadline: ContinuousClock.Instant
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let duration = ContinuousClock.now.duration(to: deadline)
+            let remainingDouble = max(0, min(15, Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18))
+            let remainingSeconds = Int(ceil(remainingDouble))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Keep this display layout?")
+                    .font(PaglaDesign.heading)
+                Text("Reverting automatically in \(remainingSeconds) s")
+                    .font(PaglaDesign.small)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct ConfirmationProgress: View {
+    let deadline: ContinuousClock.Instant
     private let totalSeconds: Double = 15
 
     var body: some View {
@@ -162,37 +212,8 @@ struct Confirmation: View {
             let duration = ContinuousClock.now.duration(to: deadline)
             let remainingDouble = max(0, min(totalSeconds, Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18))
             let remainingSeconds = Int(ceil(remainingDouble))
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    Image(systemName: "display.trianglebadge.exclamationmark")
-                        .font(.system(size: 26, weight: .light))
-                        .foregroundStyle(PaglaDesign.accent)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Keep this display layout?")
-                            .font(PaglaDesign.heading)
-                        Text("Reverting automatically in \(remainingSeconds) s")
-                            .font(PaglaDesign.small)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-                ProgressView(value: remainingDouble, total: totalSeconds)
-                    .tint(remainingSeconds <= 5 ? PaglaDesign.warning : PaglaDesign.accent)
-                HStack {
-                    Spacer()
-                    Button("Revert Now", action: revert)
-                        .keyboardShortcut(.cancelAction)
-                    Button("Keep Layout", action: keep)
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                }
-            }
-            .padding(22)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .font(PaglaDesign.body)
-            .background(.regularMaterial)
+            ProgressView(value: remainingDouble, total: totalSeconds)
+                .tint(remainingSeconds <= 5 ? PaglaDesign.warning : PaglaDesign.accent)
         }
     }
 }

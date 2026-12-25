@@ -76,7 +76,7 @@ struct AppearanceSettings: View {
             }.disabled(controls.profile.wallpaperPath == nil)
             ForEach(results.indices, id: \.self) { Text(results[$0]).font(PaglaDesign.small) }
         }
-        .onChange(of: controls.profile) { results = [] }
+        .onChange(of: controls.profile) { _, _ in results = [] }
         DesignSection("Screen saver · manual setup") {
             LabeledContent("Desired screen saver") {
                 TextField("Desired screen saver", text: $saver, prompt: Text("Name")).labelsHidden().frame(maxWidth: 240)
@@ -96,7 +96,7 @@ struct AppearanceSettings: View {
             Button("Open System Settings…") { AppearanceService.settings(monitor: model) }
         }
         .onAppear(perform: loadDesired)
-        .onChange(of: controls.profile) { loadDesired() }
+        .onChange(of: controls.profile) { _, _ in loadDesired() }
         DesignSection("Account profile") {
             Text("The selected account profile is imported into this desktop session; appearance and wallpaper apply here, not to a different logged-in account.")
             HStack { Button("Import JSON…", action: controls.importProfile); Button("Export JSON…", action: controls.exportProfile) }
